@@ -64,6 +64,11 @@ The guard skips a plain trailing `LIMIT #` when it checks for numbers; anything
 else still throws, including `LIMIT 10 OFFSET 20` and `LIMIT 20, 10`. Pass
 those numbers as placeholders instead: `LIMIT ? OFFSET ?`.
 
+**Exception:** a query that starts with `SELECT 1 FROM` is allowed, so the
+usual existence check runs as written. Only those first words are skipped. A
+`1` anywhere else still throws, including in `EXISTS (SELECT 1 FROM ...)`;
+write `SELECT TRUE` there, which MySQL treats the same.
+
 **Hitting this on CREATE TABLE or ALTER TABLE?** Type lengths like
 `VARCHAR(255)` are standalone numbers too. Run schema statements through
 `DB::$mysqli->query()`, which is plain mysqli with no template guard.

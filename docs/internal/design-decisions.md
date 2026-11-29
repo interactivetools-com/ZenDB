@@ -32,6 +32,7 @@ Contents:
 - [CALL Through query() - DECIDED: Won't fix (2026-11)](#call-through-query---decided-wont-fix-2026-11)
 - [Named Locks - DECIDED: withLock(), getLock(), releaseLock() (2026-11)](#named-locks---decided-withlock-getlock-releaselock-2026-11)
 - [Table Return Values - DECIDED: Columns keyed by name, indexes and foreign keys as lists (2026-11)](#table-return-values---decided-columns-keyed-by-name-indexes-and-foreign-keys-as-lists-2026-11)
+- [SELECT 1 FROM - DECIDED: Allowed at the start of a template only (2026-11)](#select-1-from---decided-allowed-at-the-start-of-a-template-only-2026-11)
 - [Other Ideas Rejected (2026-03)](#other-ideas-rejected-2026-03)
 
 ## Design Philosophy
@@ -540,6 +541,50 @@ Rejected:
 - **Plain lists for the two column methods** - every caller would search the
   list for the column it wants.
 - **Keyed arrays for indexes and foreign keys** - see above.
+
+---
+
+## SELECT 1 FROM - DECIDED: Allowed at the start of a template only (2026-11)
+
+`assertSafeTemplate()` skips the `1` in a template that starts with
+`SELECT 1 FROM`, so the usual existence check runs as written. It is a
+convenience: `SELECT TRUE FROM ...` passed before and still does, and it is
+what to write in a subquery, where the `1` still throws.
+
+Rejected:
+
+- **`SELECT 1` anywhere in the template** - the guard runs on a copy of the
+  SQL, and a regex reads that copy differently than MySQL reads the query.
+  `\s` matches a newline, and a newline ends a `#` or `--` comment:
+
+  | `$limit` in `"... LIMIT $limit"` | Guard            | MySQL runs                    |
+  |----------------------------------|------------------|-------------------------------|
+  | `10`                             | passes           | `LIMIT 10`                    |
+  | `10 PROCEDURE ANALYSE()`         | throws on the 10 |                               |
+  | `#SELECT\n1 PROCEDURE ANALYSE()` | would pass       | `LIMIT 1 PROCEDURE ANALYSE()` |
+
+  A trailing `LIMIT $limit` is the one interpolated value that gets past the
+  guard, because only digits pass there. This rule would have let SQL follow
+  the digits. On MariaDB 11.3.2 the last row returned the minimum, maximum and
+  a value list for every selected column.
+- **`SELECT 1 FROM` anywhere in the template** - requiring `FROM` stops the
+  `LIMIT` case, since `LIMIT 1 FROM` isn't valid SQL: a fuzz of 292,560
+  strings after a trailing `LIMIT` on MariaDB 11.3.2 and MySQL 8.3.0 found
+  none that passed the guard and ran. But `SELECT TRUE, #SELECT\n1 FROM DUAL`
+  still runs a `1` the guard didn't see, and the fuzz is the only evidence for
+  this rule. At the start of a template nothing but whitespace comes before
+  the `SELECT`, so it is never inside a comment, and the rest of the template
+  gets the same checks as before.
+- **`SELECT 1` at the start, without `FROM`** - `SELECT 1.5x` runs as
+  `1.5 AS x`, so a number other than 1 passes. And `"SELECT $qty * price ..."`
+  passes when it is first tested with a quantity of 1.
+
+What it costs: `"SELECT $flag FROM ..."` as the first words of a template
+passes when it is first tested with the value 1. Any other number still
+throws.
+
+The regex takes no `/m` flag: `^` has to mean the start of the template, not
+the start of a line.
 
 ---
 

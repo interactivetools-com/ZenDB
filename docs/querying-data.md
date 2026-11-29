@@ -166,7 +166,7 @@ $users = DB::select('users', "ORDER BY name");
 $users = DB::select('users', "status = ? ORDER BY name DESC LIMIT ?", 'active', 10);
 // SELECT * FROM `users` WHERE status = 'active' ORDER BY name DESC LIMIT 10
 
-// Literal trailing LIMIT is allowed (the one inline number ZenDB accepts)
+// Literal trailing LIMIT is allowed
 $users = DB::select('users', "ORDER BY name LIMIT 10");
 // SELECT * FROM `users` ORDER BY name LIMIT 10
 ```
@@ -176,7 +176,7 @@ A value bound to a `LIMIT` placeholder must be an int: a string produces
 cast them first ([Placeholders](placeholders.md) covers type conversion).
 
 The template guard (the check that throws on quotes or numbers typed into
-the SQL string) skips one case: a literal number in a trailing `LIMIT`
+the SQL string) skips this case: a literal number in a trailing `LIMIT`
 clause is recognized as safe and runs as-is. That covers only the exact
 trailing form `LIMIT 10`. For an offset, use placeholders (`LIMIT ? OFFSET ?`)
 or `DB::pagingSql()`, which builds the `LIMIT ... OFFSET ...` clause from a

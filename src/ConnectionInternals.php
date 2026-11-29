@@ -322,6 +322,30 @@ trait ConnectionInternals
          */
         $sql = preg_replace('/\bLIMIT\s+\d+\s*$/i', '', $sql);
 
+        /*
+         * Allow "SELECT 1 FROM" at the start of the template - the usual existence check.
+         *
+         *   DB::queryOne("SELECT 1 FROM ::users WHERE email = ?", $email);
+         *
+         * We strip the 1 from a copy of the SQL so it doesn't trigger the standalone
+         * number check. The original query is NOT modified. Only the first words of
+         * the template can match, so everything after them is checked as before.
+         *
+         * The match has to start the template. \s matches a newline and a newline ends
+         * a # or -- comment, so a match anywhere would also take a commented-out SELECT
+         * and a number on the next line that MySQL runs:
+         *
+         *   "... LIMIT #SELECT\n1 PROCEDURE ANALYSE()"  -> runs as LIMIT 1 PROCEDURE ANALYSE()
+         *
+         * Nothing but whitespace comes before a match at the start (no /m flag, so ^
+         * is the start of the template, not of a line), so that SELECT is never in a
+         * comment. FROM has to follow the 1, which keeps these throwing:
+         *
+         *   "SELECT 1.5x FROM ..."       -> MySQL reads 1.5 AS x
+         *   "SELECT 1 * price FROM ..."  -> the 1 may be an interpolated value
+         */
+        $sql = preg_replace('/^\s*SELECT\s+1\s+FROM\b/i', 'SELECT FROM', $sql);
+
         // Standalone numbers and numeric literals - force use of placeholders. Hex
         // (0x1AF), binary (0b1010), and scientific (1e10) need their own alternatives
         // because their digits touch a letter, so \b\d+\b can't match them. MySQL

@@ -798,10 +798,11 @@ SQL templates are scanned before execution. The following are **rejected**.
 
 The following are **allowed** in templates.
 
-| Pattern            | Notes                                                       |
-|--------------------|-------------------------------------------------------------|
-| `''` and `""`      | Empty strings; quote-balanced values pass too (see Gotchas) |
-| Trailing `LIMIT #` | Literal number kept in query, skipped by the template guard |
+| Pattern                 | Notes                                                                                     |
+|-------------------------|-------------------------------------------------------------------------------------------|
+| `''` and `""`           | Empty strings; quote-balanced values pass too (see Gotchas)                               |
+| Trailing `LIMIT #`      | Literal number kept in query, skipped by the template guard                               |
+| Leading `SELECT 1 FROM` | Only as the first words of the template; in a subquery or after `UNION` use `SELECT TRUE` |
 
 Table and column names that ZenDB inserts (table arguments, WHERE-array and
 `$values` keys, and backtick placeholders) are validated against `/^[\w-]+\z/`

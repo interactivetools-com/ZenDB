@@ -208,10 +208,13 @@ DB::select('users', "age > 18");
 // Throws: Standalone number in template. Replace 18 with :n18 and add: [ ':n18' => 18 ]
 ```
 
-Four non-errors worth knowing:
+Five non-errors worth knowing:
 
 - A literal number in a *trailing* `LIMIT` is recognized as safe and runs
   as-is: `"ORDER BY name LIMIT 10"`.
+- A query that *starts* with `SELECT 1 FROM` runs as-is, for existence
+  checks: `"SELECT 1 FROM ::users WHERE email = ?"`. In a subquery, write
+  `SELECT TRUE`.
 - Empty string literals are allowed: `"email != ''"` runs as-is. The quote
   check only rejects quotes with content between them.
 - An empty array expands to the zero-row subquery

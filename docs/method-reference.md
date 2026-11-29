@@ -213,8 +213,8 @@ and `:name` for values, `` `?` `` and `` `:name` `` for identifiers, `::?` and
 `:::name` for values with the table prefix added (`'user%'` → `'cms_user%'`),
 and `{{column}}` for encrypted-column reads.
 Quotes, inline numbers, and hex literals are rejected before the query runs
-(the allowed exceptions: a trailing literal `LIMIT 10`, and empty string
-literals like `!= ''`). Full rules in
+(the allowed exceptions: a trailing literal `LIMIT 10`, a leading
+`SELECT 1 FROM`, and empty string literals like `!= ''`). Full rules in
 [Placeholders](placeholders.md) and
 [Joins and Custom SQL](joins-and-custom-sql.md).
 

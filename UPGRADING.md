@@ -20,9 +20,9 @@ Full lists of what changed per release: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
-## v1.2.0
+## v1.2.1
 
-*Follow this section when upgrading from ZenDB before v1.2.0
+*Follow this section when upgrading from ZenDB before v1.2.1
 (or CMS Builder before 4.0.0).*
 
 ### Config changes

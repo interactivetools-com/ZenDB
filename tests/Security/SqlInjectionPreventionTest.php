@@ -160,6 +160,21 @@ class SqlInjectionPreventionTest extends BaseTestCase
         $this->assertCount(5, $result);
     }
 
+    public function testLeadingSelectOneFromAllowed(): void
+    {
+        // The existence check: SELECT 1 FROM as the first words of the template, sent to MySQL as written
+        $this->assertCount(1, DB::query("SELECT 1 FROM ::users WHERE num = ?", 3));
+        $this->assertSame('SELECT 1 FROM test_users WHERE num = 3', DB::$mysqli->lastQuery);
+        $this->assertTrue(DB::queryOne("SELECT 1 FROM ::users WHERE num = ?", 3)->isNotEmpty());
+        $this->assertTrue(DB::queryOne("SELECT 1 FROM ::users WHERE num = ?", 999)->isEmpty());
+
+        // SELECT, 1 and FROM on separate lines
+        $this->assertCount(1, DB::query("SELECT\n    1\nFROM ::users WHERE num = ?", 3));
+
+        // In a subquery the 1 still throws (provideInvalidTemplates); SELECT TRUE is what the docs say to write there
+        $this->assertCount(20, DB::query("SELECT * FROM ::users u WHERE EXISTS (SELECT TRUE FROM ::users WHERE num = u.num)"));
+    }
+
     public function testOffsetNumberAllowed(): void
     {
         // LIMIT with OFFSET should work
@@ -316,6 +331,16 @@ class SqlInjectionPreventionTest extends BaseTestCase
             'hex literal'              => ["Numeric literal 0xDEAD in template",      'SELECT * FROM ::users WHERE num = 0xDEAD'],
             'binary literal'           => ["Numeric literal 0b1010 in template",      'SELECT * FROM ::users WHERE num = 0b1010'],
             'scientific literal'       => ["Numeric literal 1e10 in template",        'SELECT * FROM ::users WHERE num = 1e10'],
+
+            // SELECT 1 FROM is only allowed as the first words of the template
+            'SELECT in comment, LIMIT' => ["Standalone number in template",           "SELECT * FROM ::users LIMIT #SELECT\n1 PROCEDURE ANALYSE()"],
+            'SELECT in comment, list'  => ["Standalone number in template",           "SELECT TRUE, #SELECT\n1 FROM DUAL"],
+            'SELECT 1 FROM, subquery'  => ["Standalone number in template",           "SELECT * FROM ::users u WHERE EXISTS (SELECT 1 FROM ::users WHERE num = u.num)"],
+            'SELECT 1 FROM, twice'     => ["Standalone number in template",           "SELECT 1 FROM ::users UNION SELECT 1 FROM ::users"],
+            'SELECT 1 FROM + number'   => ["Standalone number in template",           "SELECT 1 FROM ::users WHERE num = 7"],
+            'SELECT 1, no FROM'        => ["Standalone number in template",           "SELECT 1"],
+            'SELECT 1.5x'              => ["Standalone number in template",           "SELECT 1.5x FROM ::users"],
+            'SELECT 1 * column'        => ["Standalone number in template",           "SELECT 1 * num FROM ::users"],
         ];
     }
 

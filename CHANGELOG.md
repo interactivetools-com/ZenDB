@@ -2,7 +2,7 @@
 
 > **Upgrading?** See [UPGRADING.md](UPGRADING.md) for the checks that matter, per version - tagged releases roll up every change since the previous tag. Versions bundled with CMS Builder are marked on their sections.
 
-## [1.2.0] - 2026-11-21
+## [1.2.1] - 2026-11-28
 
 > **Bundled with CMS Builder v4.0.0**
 
@@ -25,6 +25,7 @@ The headlines: ZenDB runs 3x faster in PHP (real pages, MySQL time included, run
 
 - **Prefixed value placeholders** - `::?` and `:::name` (no backticks) add the table prefix inside the quoted value, for matching table names as strings: `SHOW TABLES LIKE ::?` with `user%` → `SHOW TABLES LIKE 'cms_user%'`
 - **`::` works inside `{{}}`** - encrypted-column reads take the table prefix like the rest of the query: `{{::users.apiToken}}` expands to `` AES_DECRYPT(`cms_users`.`apiToken`, @ek) ``. Hardcoded prefixes still work
+- **A query can start with `SELECT 1 FROM`** - the usual existence check runs as written: `DB::queryOne("SELECT 1 FROM ::users WHERE email = ?", $email)`. A `1` anywhere else still needs a placeholder; in a subquery, write `SELECT TRUE`
 - **`Table` and `Server`** - internal classes for reading table facts (exists, columns, indexes, ...) and server facts (version, vendor, SSL); the old table helpers are deprecated in their favor (below)
 
 ### Performance
