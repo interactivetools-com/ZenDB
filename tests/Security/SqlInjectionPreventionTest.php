@@ -171,8 +171,9 @@ class SqlInjectionPreventionTest extends BaseTestCase
         // SELECT, 1 and FROM on separate lines
         $this->assertCount(1, DB::query("SELECT\n    1\nFROM ::users WHERE num = ?", 3));
 
-        // In a subquery the 1 still throws (provideInvalidTemplates); SELECT TRUE is what the docs say to write there
-        $this->assertCount(20, DB::query("SELECT * FROM ::users u WHERE EXISTS (SELECT TRUE FROM ::users WHERE num = u.num)"));
+        // In a subquery the 1 still throws (provideInvalidTemplates); SELECT TRUE is what the docs say to write there.
+        // ::employees is a regular table: MySQL can't reference a TEMPORARY table like ::users twice in one query
+        $this->assertCount(6, DB::query("SELECT * FROM ::employees e WHERE EXISTS (SELECT TRUE FROM ::employees WHERE id = e.id)"));
     }
 
     public function testOffsetNumberAllowed(): void
