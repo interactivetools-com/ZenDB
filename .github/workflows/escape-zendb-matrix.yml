@@ -15,7 +15,7 @@ on:
         description: 'PHP version (blank = 8.1 + 8.4)'
         required: false
         type: choice
-        options: ['', '8.1', '8.2', '8.3', '8.4', '8.5']
+        options: ['', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6']
       scale:
         description: 'Iteration scale (1.0 = full, 0.3 = quick)'
         required: false

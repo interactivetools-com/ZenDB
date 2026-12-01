@@ -63,8 +63,6 @@ jobs:
     runs-on: ubuntu-latest
     needs: db-matrix
     timeout-minutes: 15
-    # 8.6 is prerelease: report its result but never fail the build; drop this when 8.6 ships
-    continue-on-error: ${{ matrix.php == '8.6' }}
 
     strategy:
       fail-fast: false

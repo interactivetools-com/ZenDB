@@ -14,8 +14,7 @@ name: Escape Matrix
 # See .github/scripts/escape-probe.php for tests and design rules, and
 # .github/scripts/escape-results.md for the latest full-run grid and verdicts.
 #
-# PHP 8.6 cells run pre-release builds (adds mysqli::quote_string) until GA
-# ~Nov 2026 and are continue-on-error while setup-php resolves 8.6 to nightly.
+# PHP 8.6 cells also measure mysqli::quote_string, which 8.6 adds.
 # No Windows ARM cell: php.net ships no ARM64 Windows builds.
 on:
   workflow_dispatch:
@@ -87,8 +86,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     needs: matrix
     timeout-minutes: 20
-    # 8.6 is pre-release until ~Nov 2026: nightly builds can be missing or broken
-    continue-on-error: ${{ matrix.php == '8.6' }}
 
     strategy:
       fail-fast: false
