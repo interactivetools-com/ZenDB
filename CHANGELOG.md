@@ -2,7 +2,7 @@
 
 > **Upgrading?** See [UPGRADING.md](UPGRADING.md) for the checks that matter, per version - tagged releases roll up every change since the previous tag. Versions bundled with CMS Builder are marked on their sections.
 
-## [1.2.1] - 2026-11-28
+## [1.2.2] - 2026-12-01
 
 > **Bundled with CMS Builder v4.0.0**
 
@@ -78,7 +78,7 @@ Deprecated calls keep working and raise a notice naming their replacement and yo
 - **`versionRequired` reads real server versions** - including distro builds (`10.5.29-MariaDB-ubu2004`) and Aurora, so servers below the minimum fail to connect. See [UPGRADING.md](UPGRADING.md)
 - **`DB::pagingSql()` accepts huge page numbers** - a page number from the URL can't cause a MySQL syntax error
 - **LIMIT in a subquery or comment no longer throws** - in `selectOne()`, `queryOne()` and `count()`, and neither does a backtick-quoted column named `offset` or `limit`. Same for `FOR UPDATE` in `selectOne()` and `queryOne()`
-- **Failed decryption warns** - a MEDIUMBLOB value that won't decrypt comes back as raw bytes with one warning per connection naming the column
+- **Failed decryption warns** - a MEDIUMBLOB value that won't decrypt comes back as raw bytes with one warning per connection naming the column. An empty string comes back as `''` with no warning, as in 0.9.1
 - **Invisible MEDIUMBLOB columns are encrypted** - `insert()` and `update()` encrypt `INVISIBLE` columns (MySQL 8.0.23+, MariaDB 10.3+) like any other MEDIUMBLOB
 - **Encrypted columns match in any letter case** - `insert()` and `update()` encrypt `['Token' => ...]` for a `token` MEDIUMBLOB column. Booleans for an encrypted column throw
 - **Encryption follows schema changes** - after DDL or `USE` through `DB::query()` on any clone, writes and reads use the new column types. After DDL through raw `DB::$mysqli`, reconnect

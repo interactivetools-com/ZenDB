@@ -1137,6 +1137,8 @@ class Connection
      * decrypted on read. Without it, this is a no-op and MEDIUMBLOB rows pass through as
      * raw bytes. A value that fails to decrypt (wrong key, or unencrypted data) also passes
      * through as raw bytes; the first failure triggers one E_USER_WARNING per connection.
+     * NULL and '' are returned as they are, with no warning: an encrypted value is never
+     * empty, since encrypting '' gives 16 bytes.
      *
      * You rarely need to call this directly. Reach for it when you've bypassed the query
      * methods and want PHP-side decryption on raw mysqli rows:
@@ -1176,7 +1178,7 @@ class Connection
         $aesKey = $this->aesKey();
         foreach ($rows as &$row) {
             foreach ($keysToDecrypt as $key) {
-                if ($row[$key] === null) {
+                if ($row[$key] === null || $row[$key] === '') { // '' is never encrypted data: encrypting '' gives 16 bytes
                     continue;
                 }
                 $decrypted = openssl_decrypt($row[$key], 'aes-128-ecb', $aesKey, OPENSSL_RAW_DATA);

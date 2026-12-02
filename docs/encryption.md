@@ -242,7 +242,13 @@ ZenDB: cannot decrypt MEDIUMBLOB column `apiToken`, returning raw bytes. Wrong e
 ```
 
 One warning, not one per row, so a table of pre-encryption data doesn't flood
-the log. The check can miss: a value encrypted with a different key, or
+the log. `NULL` and `''` come back as they are, with no warning. ZenDB never
+stores `''` in an encrypted column (encrypting `''` gives 16 bytes), so an
+empty value was written by other code, such as an import or raw SQL.
+`{{column}}` returns `NULL` for that row, because MySQL's `AES_DECRYPT('', @ek)`
+is `NULL`.
+
+The check can miss: a value encrypted with a different key, or
 unencrypted data whose length is a multiple of 16 bytes, decrypts without an
 error about 1 time in 255 and comes back as garbage bytes, with no warning.
 If you see this warning, the key changed, the column still holds
