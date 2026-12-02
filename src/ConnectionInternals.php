@@ -181,8 +181,7 @@ trait ConnectionInternals
             } else {
                 $hasNamed = true;
                 $name     = match (true) {
-                    // SECURITY: key failed validation, encode before it can reach page output (match arm, so no room for the $h variable)
-                    !preg_match("/^:\w+\z/", $key) => throw new InvalidArgumentException("Invalid param name `" . DB::h($key) . "`. Must start with ':' followed by (a-z, A-Z, 0-9, _)"),
+                    !preg_match("/^:\w+\z/", $key) => throw new InvalidArgumentException("Invalid param name `$key`. Must start with ':' followed by (a-z, A-Z, 0-9, _)"),
                     str_starts_with($key, ':_')    => throw new InvalidArgumentException("Invalid param name `$key`. Names can't start with :_ (the deprecated table-prefix syntax); start the name with a letter or digit"),
                     str_starts_with($key, ':zdb')  => throw new InvalidArgumentException("Invalid param name `$key`. Names can't start with :zdb (reserved prefix)"),
                     default                        => $key,
@@ -290,10 +289,7 @@ trait ConnectionInternals
          */
         if (preg_match('/[\'"]/', $sqlForQuoteCheck, $matches)) {
             if (preg_match('/([\'"])(.*?)\1/', $sqlForQuoteCheck, $matches)) {
-                // SECURITY: quoted text can carry interpolated user data. Encode it, show it once, and put it
-                // before any quote in the message, so an echo inside a quoted HTML attribute can't end the attribute
-                $h = DB::h(...);
-                throw new InvalidArgumentException("Quotes not allowed in template. Replace `{$h($matches[2])}`, quotes included, with :paramName and pass the value as [':paramName' => \$value]");
+                throw new InvalidArgumentException("Quotes not allowed in template. Replace `$matches[2]`, quotes included, with :paramName and pass the value as [':paramName' => \$value]");
             }
 
             throw new InvalidArgumentException("Quotes not allowed in template. Use :paramName placeholder instead.");
@@ -771,8 +767,7 @@ trait ConnectionInternals
                 // Backtick placeholders: insert safe identifiers (table/column names) unquoted (or throw if unsafe).
                 if ($match[0] === '`') {
                     if (!is_string($value)) {
-                        $h = DB::h(...); // SECURITY: var_export prints array contents, encode before they can reach page output
-                        throw new InvalidArgumentException("Invalid backtick identifier: {$h(var_export($value, true))}, expected a string");
+                        throw new InvalidArgumentException("Invalid backtick identifier: " . var_export($value, true) . ", expected a string");
                     }
                     isset(DB::$safeIdentifiers[$value]) || DB::assertIdentifier($value, 'backtick identifier');
                     return "`$value`";

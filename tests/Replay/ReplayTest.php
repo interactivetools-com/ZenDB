@@ -185,7 +185,7 @@ class ReplayTest extends BaseTestCase
             $db->getLock('<b>import</b>');
             $this->fail('Expected RuntimeException for a NULL from GET_LOCK()');
         } catch (RuntimeException $e) {
-            $this->assertSame("getLock(): GET_LOCK() returned NULL for lock `&lt;b&gt;import&lt;/b&gt;`. MySQL returns NULL when it runs out of memory or the query is killed.", $e->getMessage());
+            $this->assertSame("getLock(): GET_LOCK() returned NULL for lock `<b>import</b>`. MySQL returns NULL when it runs out of memory or the query is killed.", $e->getMessage());
         }
         $this->assertSame([], $db->mysqli->heldLocks);
         $db->disconnect();

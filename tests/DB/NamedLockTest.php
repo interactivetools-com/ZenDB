@@ -218,7 +218,7 @@ class NamedLockTest extends BaseTestCase
             'getLock(): closure name'                 => [static fn() => DB::getLock('{closure}'), sprintf($closureName, '{closure}')],
             'releaseLock(): closure name'             => [static fn() => DB::releaseLock('{closure}'), sprintf($closureName, '{closure}')],
             'withLock(): closure name in a namespace' => [static fn() => DB::withLock('Acme\Jobs\{closure}', $mustNotRun), sprintf($closureName, 'Acme\Jobs\{closure}')],
-            'getLock(): closure name with HTML'       => [static fn() => DB::getLock('<b>{closure}'), sprintf($closureName, '&lt;b&gt;{closure}')],
+            'getLock(): closure name with HTML'       => [static fn() => DB::getLock('<b>{closure}'), sprintf($closureName, '<b>{closure}')],
             'getLock(): closure in a function, 8.4+'  => [static fn() => DB::getLock('{closure:Acme\Jobs\sendQueuedEmails():6}'), sprintf($closureName, '{closure:Acme\Jobs\sendQueuedEmails():6}')],
             'withLock(): closure in a method, 8.4+'   => [static fn() => DB::withLock('{closure:Acme\Jobs\Mailer::run():12}', $mustNotRun), sprintf($closureName, '{closure:Acme\Jobs\Mailer::run():12}')],
             'releaseLock(): closure in a file, 8.4+'  => [static fn() => DB::releaseLock('{closure:/var/www/cron.php:3}'), sprintf($closureName, '{closure:/var/www/cron.php:3}')],
@@ -554,7 +554,7 @@ class NamedLockTest extends BaseTestCase
         }
     }
 
-    public function testLockNamesAreHtmlEncodedInMessages(): void
+    public function testLockNamesArePlainTextInMessages(): void
     {
         $name = '<b>"import"</b>';
 
@@ -562,7 +562,7 @@ class NamedLockTest extends BaseTestCase
             DB::withLock($name, fn() => DB::releaseLock($name));
             $this->fail("withLock() should have thrown");
         } catch (RuntimeException $e) {
-            $this->assertStringContainsString('lock `&lt;b&gt;&quot;import&quot;&lt;/b&gt;` was no longer held', $e->getMessage());
+            $this->assertStringContainsString('lock `<b>"import"</b>` was no longer held', $e->getMessage());
         }
 
         DB::getLock($name);
@@ -570,7 +570,7 @@ class NamedLockTest extends BaseTestCase
             DB::disconnect();
             $this->fail("disconnect() should have thrown");
         } catch (RuntimeException $e) {
-            $this->assertStringContainsString('called for lock `&lt;b&gt;&quot;import&quot;&lt;/b&gt;`,', $e->getMessage());
+            $this->assertStringContainsString('called for lock `<b>"import"</b>`,', $e->getMessage());
         }
         DB::releaseLock($name);
     }

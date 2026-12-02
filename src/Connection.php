@@ -136,8 +136,7 @@ class Connection
 
         foreach ($config as $key => $value) {
             if (!in_array($key, $settableKeys, true)) {
-                $h = DB::h(...); // SECURITY: config keys come from the caller, encode before they can reach page output
-                throw new InvalidArgumentException("Unknown configuration key: `{$h($key)}`");
+                throw new InvalidArgumentException("Unknown configuration key: `$key`");
             }
             $this->$key = $value;
         }
@@ -215,8 +214,7 @@ class Connection
                         $this->mysqli->query($dbCreateQuery);
                         $this->mysqli->select_db($database);
                     } catch (mysqli_sql_exception $createErr) {
-                        $h = DB::h(...); // SECURITY: database name and server message aren't safe by construction, encode before they can reach page output
-                        throw new RuntimeException("Couldn't create/select database `{$h($database)}`:{$h($createErr->getMessage())}", $createErr->getCode(), $createErr);
+                        throw new RuntimeException("Couldn't create/select database `$database`:{$createErr->getMessage()}", $createErr->getCode(), $createErr);
                     }
                 } else {
                     throw $e;
@@ -230,12 +228,11 @@ class Connection
             // Detect WSL + Unix socket failure
             $isWslSocketError = isset($_SERVER['WSL_DISTRO_NAME']) && $errorCode === 2002 && preg_match('/No such file/i', $errorDetail) && preg_match('/^(p:)?localhost\z/i', (string)$this->secret('hostname'));
 
-            $h        = DB::h(...); // SECURITY: server messages echo hostnames and other config, encode before they can reach page output
             $errorMsg = match (true) {
-                $isWslSocketError                        => "'localhost' uses Unix sockets. To connect to Windows MySQL from WSL, use '127.0.0.1' or 'localhost:3306' with WSL mirrored networking.\n$baseErrorMsg: {$h($errorDetail)}",
-                $errorCode === 2002                      => "Couldn't connect to server, check database server is running and connection settings are correct.\n$baseErrorMsg: {$h($errorDetail)}",
-                $errorCode === 2006 && $this->requireSSL => "Try disabling 'requireSSL' in database configuration.\n$baseErrorMsg: {$h($errorDetail)}",
-                default                                  => "$baseErrorMsg: {$h($errorDetail)}",
+                $isWslSocketError                        => "'localhost' uses Unix sockets. To connect to Windows MySQL from WSL, use '127.0.0.1' or 'localhost:3306' with WSL mirrored networking.\n$baseErrorMsg: $errorDetail",
+                $errorCode === 2002                      => "Couldn't connect to server, check database server is running and connection settings are correct.\n$baseErrorMsg: $errorDetail",
+                $errorCode === 2006 && $this->requireSSL => "Try disabling 'requireSSL' in database configuration.\n$baseErrorMsg: $errorDetail",
+                default                                  => "$baseErrorMsg: $errorDetail",
             };
             throw new RuntimeException($errorMsg);
         }
@@ -264,8 +261,7 @@ class Connection
         if ($this->versionRequired) {
             $currentVersion = $this->server->version();
             if (version_compare($this->versionRequired, $currentVersion, '>')) {
-                $h     = DB::h(...); // SECURITY: versionRequired comes from caller config, encode before it can reach page output
-                $error = "This program requires MySQL v{$h($this->versionRequired)}+ or compatible. This server has {$this->server->vendorName()} v$currentVersion installed.\n";
+                $error = "This program requires MySQL v$this->versionRequired+ or compatible. This server has {$this->server->vendorName()} v$currentVersion installed.\n";
                 $error .= "Please ask your server administrator to upgrade.\n";
                 throw new RuntimeException($error);
             }
@@ -328,9 +324,8 @@ class Connection
         }
 
         if ($this->mysqli?->heldLocks) {
-            $h    = DB::h(...); // SECURITY: lock names come from the caller, encode before they can reach page output
             $name = $this->mysqli->heldLocks[array_key_first($this->mysqli->heldLocks)]['name'];
-            throw new RuntimeException("disconnect(): cannot disconnect until releaseLock() is called for lock `{$h($name)}`, a new connection wouldn't hold it. Call it on the `Connection` that took the lock.");
+            throw new RuntimeException("disconnect(): cannot disconnect until releaseLock() is called for lock `$name`, a new connection wouldn't hold it. Call it on the `Connection` that took the lock.");
         }
 
         if ($this->mysqli !== null) {
@@ -370,8 +365,7 @@ class Connection
         $allowedKeys = ['tablePrefix', 'useSmartJoins', 'useSmartStrings'];
         $invalidKeys = array_diff(array_keys($config), $allowedKeys);
         if ($invalidKeys) {
-            $h = DB::h(...); // SECURITY: config keys come from the caller, encode before they can reach page output
-            throw new InvalidArgumentException("clone() only supports: " . implode(', ', $allowedKeys) . ". Got: {$h(implode(', ', $invalidKeys))}");
+            throw new InvalidArgumentException("clone() only supports: " . implode(', ', $allowedKeys) . ". Got: " . implode(', ', $invalidKeys));
         }
 
         $clone = clone $this;   // the copied $vaultKey shares this connection's credential vault entry
@@ -806,8 +800,7 @@ class Connection
         $result->free();
 
         if ($isLocked === null) {
-            $h = DB::h(...); // SECURITY: lock names come from the caller, encode before they can reach page output
-            throw new RuntimeException("getLock(): GET_LOCK() returned NULL for lock `{$h($name)}`. MySQL returns NULL when it runs out of memory or the query is killed.");
+            throw new RuntimeException("getLock(): GET_LOCK() returned NULL for lock `$name`. MySQL returns NULL when it runs out of memory or the query is killed.");
         }
         if (!$isLocked) {
             return false;
@@ -905,8 +898,7 @@ class Connection
         }
 
         if (!$wasStillHeld) {
-            $h = DB::h(...); // SECURITY: lock names come from the caller, encode before they can reach page output
-            throw new RuntimeException("withLock(): lock `{$h($name)}` was no longer held when the callback finished, so another copy may have run at the same time");
+            throw new RuntimeException("withLock(): lock `$name` was no longer held when the callback finished, so another copy may have run at the same time");
         }
 
         return true;
@@ -938,8 +930,7 @@ class Connection
             throw new InvalidArgumentException("Lock name can't be empty");
         }
         if (str_contains($name, '{closure')) {
-            $h = DB::h(...); // SECURITY: lock names come from the caller, encode before they can reach page output
-            throw new InvalidArgumentException("Lock name `{$h($name)}`: closure names aren't supported, pass a name of your own.");
+            throw new InvalidArgumentException("Lock name `$name`: closure names aren't supported, pass a name of your own.");
         }
 
         // TODO-PHP82: use strtolower(); before 8.2 it follows setlocale(), so two PHP processes could send different names for one lock
@@ -1186,8 +1177,7 @@ class Connection
                     $row[$key] = $decrypted;
                 } elseif (!$this->decryptWarned) {
                     $this->decryptWarned = true;
-                    $h                   = DB::h(...); // SECURITY: column names come from query results (aliases included), encode before they can reach page output
-                    trigger_error("ZenDB: cannot decrypt MEDIUMBLOB column `{$h($key)}`, returning raw bytes. Wrong encryptionKey, or the column holds unencrypted data.", E_USER_WARNING);
+                    trigger_error("ZenDB: cannot decrypt MEDIUMBLOB column `$key`, returning raw bytes. Wrong encryptionKey, or the column holds unencrypted data.", E_USER_WARNING);
                 }
             }
         }
@@ -1255,8 +1245,7 @@ class Connection
                 $value = $value->value(); // unwrap before the type checks; SmartString can wrap null/bool
             }
             if (is_bool($value)) {
-                $h = DB::h(...); // SECURITY: column names come from the caller, encode before they can reach page output
-                throw new InvalidArgumentException("Cannot store boolean in encrypted column `{$h((string)$col)}`:booleans aren't auto-encrypted. Pass a string or number instead.");
+                throw new InvalidArgumentException("Cannot store boolean in encrypted column `$col`:booleans aren't auto-encrypted. Pass a string or number instead.");
             }
             if (!is_string($value) && !is_int($value) && !is_float($value)) {
                 continue; // skip null (nothing to encrypt) and RawSql (deliberate raw SQL); arrays throw in buildSetClause

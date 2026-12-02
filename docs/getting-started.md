@@ -217,7 +217,10 @@ try {
 
 Exception messages state what went wrong and how to fix it, and
 [Troubleshooting](troubleshooting.md) lists the common messages with
-explanations.
+explanations. A message is plain text and can repeat a value from your code
+or from MySQL (`Duplicate entry '<b>x</b>' for key 'users.email'`), so encode
+it before printing it into a page, as the example does. Logs, the command
+line and JSON take it as is.
 
 ## Configuration Options
 

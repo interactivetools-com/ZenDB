@@ -396,6 +396,11 @@ With `useSmartStrings => false` (connect or clone), results are plain
 `SmartArray` collections of raw values - nothing auto-HTML-encodes, so
 encode on output yourself.
 
+Exception and warning messages are plain text, not SmartStrings, and can
+repeat values from your code or from MySQL (`Duplicate entry '...'`). Encode
+a message before printing it into a page:
+`echo htmlspecialchars($e->getMessage());`
+
 ### Value Access & Encoding
 
 | Expression                    | Result                                                               |
