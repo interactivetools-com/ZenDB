@@ -139,7 +139,7 @@ own GitHub repos:
 
 ## Questions?
 
-Post a message in our [forum](https://www.interactivetools.com/forum/).
+Post a message in our [forum](https://interactivetools.com/forum/).
 
 ## License
 
