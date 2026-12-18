@@ -33,6 +33,7 @@ Contents:
 - [Named Locks - DECIDED: withLock(), getLock(), releaseLock() (2026-11)](#named-locks---decided-withlock-getlock-releaselock-2026-11)
 - [Table Return Values - DECIDED: Columns keyed by name, indexes and foreign keys as lists (2026-11)](#table-return-values---decided-columns-keyed-by-name-indexes-and-foreign-keys-as-lists-2026-11)
 - [SELECT 1 FROM - DECIDED: Allowed at the start of a template only (2026-11)](#select-1-from---decided-allowed-at-the-start-of-a-template-only-2026-11)
+- [Failed Decryption - DECIDED: Raw bytes, no warning (2026-12)](#failed-decryption---decided-raw-bytes-no-warning-2026-12)
 - [Other Ideas Rejected (2026-03)](#other-ideas-rejected-2026-03)
 
 ## Design Philosophy
@@ -585,6 +586,36 @@ throws.
 
 The regex takes no `/m` flag: `^` has to mean the start of the template, not
 the start of a line.
+
+---
+
+## Failed Decryption - DECIDED: Raw bytes, no warning (2026-12)
+
+A MEDIUMBLOB value that doesn't decrypt comes back as its raw bytes and
+nothing is raised, as in 0.9.1. Version 1.2.2 raised one `E_USER_WARNING`
+per connection ("cannot decrypt MEDIUMBLOB column"), and 1.2.3 removed it.
+
+The warning was raised in four cases and helped in one:
+
+| Case                                           | A read returns    | A warning helps |
+|------------------------------------------------|-------------------|-----------------|
+| Saved without encryption                       | the correct value | no              |
+| `{{column}}` in a SELECT list, decrypted twice | the correct value | no              |
+| Junk bytes left by testing                     | the junk bytes    | no              |
+| Encrypted with a different key                 | ciphertext        | yes             |
+
+A different key is rare: CMS Builder locks its key setting while any field
+is encrypted. CMS Builder also prints an `E_USER_WARNING` on the page,
+visitors included, and logs it on every page view. On a site upgraded from
+CMS Builder 3.84 to 4.0.0, a few junk test rows put the warning on every
+page that queried them.
+
+Rejected:
+
+- **Keeping the warning** - it reports rows that read correctly, on pages
+  visitors see.
+- **A config callback that receives each failure**, so the caller decides
+  where it goes - new API for the one rare case.
 
 ---
 

@@ -2036,28 +2036,20 @@ class DocsExamplesTest extends BaseTestCase
         $db->insert('secrets', ['name' => 'Bob', 'apiToken' => 'Other-TOKEN']);
         $db->insert('secrets', ['name' => 'Carol', 'apiToken' => null]);
 
-        // in a SELECT list with DISTINCT: decrypted once, so no "cannot decrypt" warning
-        [$rows, $warnings] = $this->captureErrors(
-            fn() => $db->query("SELECT DISTINCT CONVERT({{apiToken}} USING utf8mb4) AS apiToken FROM ::secrets WHERE {{apiToken}} IS NOT NULL ORDER BY apiToken"),
-            E_USER_WARNING
-        );
+        // in a SELECT list with DISTINCT
+        $rows = $db->query("SELECT DISTINCT CONVERT({{apiToken}} USING utf8mb4) AS apiToken FROM ::secrets WHERE {{apiToken}} IS NOT NULL ORDER BY apiToken");
         $this->assertSame(
             "SELECT DISTINCT CONVERT(AES_DECRYPT(`apiToken`, @ek) USING utf8mb4) AS apiToken FROM test_secrets WHERE AES_DECRYPT(`apiToken`, @ek) IS NOT NULL ORDER BY apiToken",
             $db->mysqli->lastQuery
         );
-        $this->assertSame([], $warnings);
         $this->assertSame(['Other-TOKEN', 'secret-token-value'], $rows->column('apiToken')->toArray());
 
         // a search that ignores case: bytes don't match, text does
         $this->assertSame([], $db->select('secrets', "{{apiToken}} LIKE ?", '%TOKEN-VALUE%')->column('name')->toArray());
         $this->assertSame(['Alice'], $db->select('secrets', "CONVERT({{apiToken}} USING utf8mb4) LIKE ?", '%TOKEN-VALUE%')->column('name')->toArray());
 
-        // inside a function: MySQL decrypts, and nothing is decrypted again
-        [$rows, $warnings] = $this->captureErrors(
-            fn() => $db->query("SELECT COALESCE(CONVERT({{apiToken}} USING utf8mb4), ?) AS apiToken FROM ::secrets ORDER BY id", 'none'),
-            E_USER_WARNING
-        );
-        $this->assertSame([], $warnings);
+        // inside a function: MySQL decrypts it
+        $rows = $db->query("SELECT COALESCE(CONVERT({{apiToken}} USING utf8mb4), ?) AS apiToken FROM ::secrets ORDER BY id", 'none');
         $this->assertSame(['secret-token-value', 'Other-TOKEN', 'none'], $rows->column('apiToken')->toArray());
     }
 
@@ -2095,23 +2087,15 @@ class DocsExamplesTest extends BaseTestCase
         $this->assertSame([3 => 'medium'], $columns);
     }
 
-    public function testEncryptionWarnsOncePerConnectionWhenDecryptFails(): void
+    public function testEncryptionReturnsRawBytesWithNoWarningWhenDecryptFails(): void
     {
         $db = new Connection(array_merge(self::$configDefaults, ['encryptionKey' => 'docs-example-key']));
         $db->mysqli->query("CREATE TEMPORARY TABLE test_secrets (id INT PRIMARY KEY, apiToken MEDIUMBLOB)");
         $db->mysqli->query("INSERT INTO test_secrets VALUES (1, 'raw-bytes'), (2, 'more-raw-bytes')");
 
-        [$rows, $warnings] = $this->captureErrors(function () use ($db) {
-            $rows = $db->select('secrets');
-            $db->select('secrets');
-            return $rows;
-        }, E_USER_WARNING);
+        [$rows, $warnings] = $this->captureErrors(fn() => $db->select('secrets'), E_USER_WARNING);
 
-        $this->assertCount(1, $warnings);
-        $this->assertSame(
-            "ZenDB: cannot decrypt MEDIUMBLOB column `apiToken`, returning raw bytes. Wrong encryptionKey, or the column holds unencrypted data.",
-            $warnings[0]
-        );
+        $this->assertSame([], $warnings);
         $this->assertSame('raw-bytes', $rows->first()->apiToken->value());
     }
 

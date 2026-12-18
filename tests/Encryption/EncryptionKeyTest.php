@@ -291,13 +291,9 @@ class EncryptionKeyTest extends BaseTestCase
         $rows   = $result->fetch_all(MYSQLI_ASSOC);
         $result->free();
 
-        // The failed decrypt triggers the once-per-connection warning; capture it
-        [, $warnings] = $this->captureErrors(function () use (&$rows, $fields) {
-            self::$conn->decryptRows($rows, $fields);
-        }, E_USER_WARNING);
+        self::$conn->decryptRows($rows, $fields);
 
         $this->assertSame($binaryData, $rows[0]['data'], 'Non-encrypted binary data should be left untouched');
-        $this->assertStringContainsString("cannot decrypt", $warnings[0] ?? '', 'Failed decrypt should trigger the warning');
     }
 
     public function testDecryptRowsSkipsNullValues(): void

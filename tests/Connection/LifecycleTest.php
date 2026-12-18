@@ -168,7 +168,6 @@ class LifecycleTest extends BaseTestCase
     {
         return [
             'private flag'   => ['hasEncryptionKey', false],
-            'private state'  => ['decryptWarned', true],
             'private params' => ['paramValues', []],
             'public mysqli'  => ['mysqli', null],
             'public table'   => ['table', null],

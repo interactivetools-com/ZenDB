@@ -8,7 +8,6 @@ namespace Itools\ZenDB\Tests\Encryption;
 use Itools\ZenDB\Connection;
 use Itools\ZenDB\Tests\BaseTestCase;
 use mysqli_sql_exception;
-use ReflectionProperty;
 
 /**
  * Tests the per-connection cache of encrypted-column lists used by select()/selectOne():
@@ -195,7 +194,7 @@ class EncryptedColumnReadCacheTest extends BaseTestCase
         ];
     }
 
-    public function testReconnectClearsCacheAndRearmsDecryptWarning(): void
+    public function testReconnectClearsCache(): void
     {
         $conn = new Connection(array_merge(self::$configDefaults, ['encryptionKey' => 'lifecycle-key']));
         $conn->mysqli->query("CREATE TEMPORARY TABLE test_enc_cache_life (num INT PRIMARY KEY, secret MEDIUMBLOB)");
@@ -203,14 +202,11 @@ class EncryptedColumnReadCacheTest extends BaseTestCase
 
         $conn->selectOne('enc_cache_life', ['num' => 1]);
 
-        $warnProp = new ReflectionProperty(Connection::class, 'decryptWarned');
         $this->assertNotSame([], $conn->mysqli->encryptedColumnsCache, 'Select must populate the read cache');
         $this->assertNotSame([], $conn->mysqli->writeColumnsCache, 'Insert must populate the write cache');
-        $warnProp->setValue($conn, true);
 
-        // Schema can change while disconnected, so all three must reset for a clean reconnect
+        // Schema can change while disconnected, so both must reset for a clean reconnect
         $conn->disconnect();
-        $this->assertFalse($warnProp->getValue($conn), 'Disconnect must re-arm the decrypt warning');
         $conn->connect();
         $this->assertSame([], $conn->mysqli->encryptedColumnsCache, 'Reconnect must start with no cached column lists');
         $this->assertSame([], $conn->mysqli->writeColumnsCache, 'Reconnect must start with no cached write columns');

@@ -2,6 +2,14 @@
 
 > **Upgrading?** See [UPGRADING.md](UPGRADING.md) for the checks that matter, per version - tagged releases roll up every change since the previous tag. Versions bundled with CMS Builder are marked on their sections.
 
+## [1.2.3] - 2026-12-18
+
+> **Bundled with CMS Builder v4.1.0**
+
+### Changed
+
+- **A value that won't decrypt no longer raises a warning** - a MEDIUMBLOB value that won't decrypt still comes back as raw bytes, as in 0.9.1. The "cannot decrypt" warning added in 1.2.2 also showed for values that read correctly, such as a row saved before encryption was turned on
+
 ## [1.2.2] - 2026-12-01
 
 > **Bundled with CMS Builder v4.0.0**

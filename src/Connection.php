@@ -13,8 +13,8 @@ use mysqli_sql_exception;
 use WeakMap;
 
 // import built-ins so calls resolve at compile time instead of per-call lookups; NamespacedCallsTest keeps this list exact
-use function array_change_key_case, array_diff, array_diff_key, array_key_first, array_keys, count, defined, hash, implode, in_array, is_bool, is_float, is_int, is_null, is_object, is_string, md5, mysqli_report, openssl_decrypt, openssl_encrypt, preg_match, reset, rtrim, str_contains, str_replace, str_starts_with, strlen, strtolower, strtr, substr, trigger_error, version_compare;
-use const E_USER_WARNING, MYSQLI_CLIENT_SSL, MYSQLI_OPT_CONNECT_TIMEOUT, MYSQLI_OPT_INT_AND_FLOAT_NATIVE, MYSQLI_OPT_READ_TIMEOUT, MYSQLI_REPORT_ERROR, MYSQLI_REPORT_STRICT, MYSQLI_SET_CHARSET_NAME, OPENSSL_RAW_DATA;
+use function array_change_key_case, array_diff, array_diff_key, array_key_first, array_keys, count, defined, hash, implode, in_array, is_bool, is_float, is_int, is_null, is_object, is_string, md5, mysqli_report, openssl_decrypt, openssl_encrypt, preg_match, reset, rtrim, str_contains, str_replace, str_starts_with, strlen, strtolower, strtr, substr, version_compare;
+use const MYSQLI_CLIENT_SSL, MYSQLI_OPT_CONNECT_TIMEOUT, MYSQLI_OPT_INT_AND_FLOAT_NATIVE, MYSQLI_OPT_READ_TIMEOUT, MYSQLI_REPORT_ERROR, MYSQLI_REPORT_STRICT, MYSQLI_SET_CHARSET_NAME, OPENSSL_RAW_DATA;
 
 /**
  * Connection class for ZenDB - manages a single database connection with its own settings.
@@ -334,15 +334,10 @@ class Connection
             } catch (Throwable) {
                 // already closed directly (DB::$mysqli->close()), so there's nothing left to release
             }
-            $this->mysqli = null;
+            $this->mysqli = null; // the column-type caches go with it, so a reconnect looks up column types again in case the schema changed
         }
         $this->server = null;
         $this->table  = null;
-
-        // Reset the one-per-connection decrypt warning on reconnect. The column-type caches
-        // were dropped with the wrapper, so a reconnect looks up column types again in case
-        // the schema changed
-        $this->decryptWarned = false;
     }
 
     /**
@@ -1127,9 +1122,8 @@ class Connection
      * Which mode applies is decided by `encryptionKey`. With it set, every MEDIUMBLOB is
      * decrypted on read. Without it, this is a no-op and MEDIUMBLOB rows pass through as
      * raw bytes. A value that fails to decrypt (wrong key, or unencrypted data) also passes
-     * through as raw bytes; the first failure triggers one E_USER_WARNING per connection.
-     * NULL and '' are returned as they are, with no warning: an encrypted value is never
-     * empty, since encrypting '' gives 16 bytes.
+     * through as raw bytes, with no warning or exception. NULL and '' are returned as they
+     * are: an encrypted value is never empty, since encrypting '' gives 16 bytes.
      *
      * You rarely need to call this directly. Reach for it when you've bypassed the query
      * methods and want PHP-side decryption on raw mysqli rows:
@@ -1175,17 +1169,11 @@ class Connection
                 $decrypted = openssl_decrypt($row[$key], 'aes-128-ecb', $aesKey, OPENSSL_RAW_DATA);
                 if ($decrypted !== false) {
                     $row[$key] = $decrypted;
-                } elseif (!$this->decryptWarned) {
-                    $this->decryptWarned = true;
-                    trigger_error("ZenDB: cannot decrypt MEDIUMBLOB column `$key`, returning raw bytes. Wrong encryptionKey, or the column holds unencrypted data.", E_USER_WARNING);
                 }
             }
         }
         unset($row);
     }
-
-    /** @var bool One "cannot decrypt" warning, not one per row */
-    private bool $decryptWarned = false;
 
     /**
      * Encrypt MEDIUMBLOB-column values in an insert/update values array, in place. Called

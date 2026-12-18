@@ -12,7 +12,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Throwable;
 
 /**
- * Exception and warning messages are plain text: a value the caller passed is in the message
+ * Exception messages are plain text: a value the caller passed is in the message
  * byte for byte, with no HTML-encoding. The code that prints a message encodes it.
  */
 class PlainMessageValuesTest extends BaseTestCase
@@ -60,16 +60,5 @@ class PlainMessageValuesTest extends BaseTestCase
         $this->assertNotNull($message, "expected an exception");
         $this->assertStringContainsString($expected, $message);
         $this->assertStringNotContainsString('&', str_replace(['& "co"', '& co'], '', $message), "no HTML entities in the message: $message");
-    }
-
-    public function testDecryptWarningHasTheColumnNameAsPassed(): void
-    {
-        $conn = new Connection(['encryptionKey' => 'plain-message-key'] + self::$configDefaults);
-        $rows = [[self::VALUE => 'raw-bytes']];
-
-        [, $warnings] = $this->captureErrors(fn() => $conn->decryptRows($rows, [self::VALUE]), E_USER_WARNING);
-
-        $this->assertCount(1, $warnings);
-        $this->assertStringContainsString("cannot decrypt MEDIUMBLOB column `" . self::VALUE . "`, returning raw bytes", $warnings[0]);
     }
 }

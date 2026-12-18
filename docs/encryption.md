@@ -201,9 +201,8 @@ The same conversion covers three cases:
   bytes, so "TOKEN" doesn't match "token". With
   `CONVERT({{apiToken}} USING utf8mb4) LIKE ?` it matches, as it would on a
   regular text column.
-- **A value is decrypted twice.** A query with `{{column}}` in the SELECT
-  list raises the "cannot decrypt" warning, although the stored data is
-  fine. Convert it as shown above.
+- **A value is decrypted twice.** A `{{column}}` in a SELECT list with
+  DISTINCT, GROUP BY, or UNION, as in the example above.
 - **A value isn't decrypted at all.** A column inside a function or a
   UNION ALL comes back still encrypted. Some servers (MariaDB among them)
   report `COALESCE(apiToken, ?)` differently from the column itself, so
@@ -234,15 +233,8 @@ e.g. `[2 => 'apiToken', 3 => 'ssn']`.
 ## When Decryption Fails
 
 A value that fails to decrypt (wrong `encryptionKey`, or the column holds data
-that was never encrypted) passes through as its raw bytes, and the first
-failure triggers an `E_USER_WARNING`:
-
-```
-ZenDB: cannot decrypt MEDIUMBLOB column `apiToken`, returning raw bytes. Wrong encryptionKey, or the column holds unencrypted data.
-```
-
-One warning, not one per row, so a table of pre-encryption data doesn't flood
-the log. `NULL` and `''` come back as they are, with no warning. ZenDB never
+that was never encrypted) passes through as its raw bytes, with no warning or
+exception. `NULL` and `''` come back as they are. ZenDB never
 stores `''` in an encrypted column (encrypting `''` gives 16 bytes), so an
 empty value was written by other code, such as an import or raw SQL.
 `{{column}}` returns `NULL` for that row, because MySQL's `AES_DECRYPT('', @ek)`
@@ -250,15 +242,13 @@ is `NULL`.
 
 The check can miss: a value encrypted with a different key, or
 unencrypted data whose length is a multiple of 16 bytes, decrypts without an
-error about 1 time in 255 and comes back as garbage bytes, with no warning.
-If you see this warning, the key changed, the column still holds
-unencrypted rows from before encryption was turned on, or a `{{column}}`
-value was decrypted twice. For a changed key, set the original key back, or
-read the rows with the old key and write them back with the new one. For
-unencrypted rows, encrypt them as described in
-[Turning Encryption On](#turning-encryption-on). For a value decrypted
-twice, the stored data is fine: convert it to text as shown in
-[Special Cases](#special-cases-ignoring-case-and-values-decrypted-twice-or-not-at-all).
+error about 1 time in 255 and comes back as garbage bytes.
+
+When a column selected by itself comes back still encrypted, the key isn't
+the one the rows were written with. Set the original key back, or read the
+rows with the old key and write them back with the new one. Rows saved
+before encryption was turned on come back as they were stored; encrypt them
+as described in [Turning Encryption On](#turning-encryption-on).
 
 ## Schema Changes Mid-Request
 
