@@ -10,6 +10,7 @@ Contents:
 - [Selecting Rows - `DB::select()`](#selecting-rows---dbselect)
 - [Fetching One Row - `DB::selectOne()`](#fetching-one-row---dbselectone)
 - [Counting Rows - `DB::count()`](#counting-rows---dbcount)
+- [Checking for Rows - `DB::hasRows()`](#checking-for-rows---dbhasrows)
 - [The Three WHERE Forms](#the-three-where-forms)
 - [ORDER BY, LIMIT, and Pagination](#order-by-limit-and-pagination)
 - [Custom SQL - `DB::query()` and `DB::queryOne()`](#custom-sql---dbquery-and-dbqueryone)
@@ -87,6 +88,27 @@ $active = DB::count('users', ['status' => 'active']);
 $recent = DB::count('orders', "orderDate > ?", '2026-06-01');
 // SELECT COUNT(*) FROM `orders` WHERE orderDate > '2026-06-01'
 ```
+
+## Checking for Rows - `DB::hasRows()`
+
+`DB::hasRows()` returns `true` when at least one row matches, and `false` when
+none do. It takes the same WHERE forms, and stops at the first match instead
+of counting them all:
+
+```php
+if (DB::hasRows('users', ['email' => 'john@example.com'])) {
+    echo "Email already registered";
+}
+// SELECT EXISTS(SELECT 1 FROM `users` WHERE `email` = 'john@example.com')
+
+// No WHERE: is there anything in the table?
+if (!DB::hasRows('orders')) {
+    echo "No orders yet";
+}
+// SELECT EXISTS(SELECT 1 FROM `orders`)
+```
+
+A table that doesn't exist throws, the same as in `select()`.
 
 ## The Three WHERE Forms
 

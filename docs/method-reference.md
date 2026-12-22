@@ -40,6 +40,7 @@ full list of `$config` keys.
 | [`DB::select(string $baseTable, $whereEtc = [], ...$params)`](querying-data.md#selecting-rows---dbselect)         | `SmartArrayHtml` | All matching rows                                                                           |
 | [`DB::selectOne(string $baseTable, $whereEtc = [], ...$params)`](querying-data.md#fetching-one-row---dbselectone) | `SmartArrayHtml` | First matching row (sends `LIMIT 1`); empty result object when no row matches, never `null` |
 | [`DB::count(string $baseTable, $whereEtc = [], ...$params)`](querying-data.md#counting-rows---dbcount)            | `int`            | `SELECT COUNT(*)` of matching rows                                                          |
+| [`DB::hasRows(string $baseTable, $whereEtc = [], ...$params)`](querying-data.md#checking-for-rows---dbhasrows)    | `bool`           | `true` when at least one row matches; stops at the first match                              |
 
 `select()` and `selectOne()` declare `SmartArrayBase` as their return type.
 The object you get is a `SmartArrayHtml` of `SmartString` values by default,
@@ -173,8 +174,8 @@ and `-`; anything else throws `InvalidArgumentException`.
 **`$whereEtc`** takes an array of conditions or an SQL string that uses `?` or
 `:name` placeholders for values;
 [The Three WHERE Forms](querying-data.md#the-three-where-forms) shows each
-one. It can be omitted to match all rows in `select()`, `selectOne()`, and
-`count()`:
+one. It can be omitted to match all rows in `select()`, `selectOne()`,
+`count()`, and `hasRows()`:
 
 ```php
 // Array: column => value pairs, joined with AND

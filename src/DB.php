@@ -239,6 +239,14 @@ class DB
     }
 
     /**
+     * Wrapper for {@see Connection::hasRows()}
+     */
+    public static function hasRows(string $baseTable, array|string|RawSql $whereEtc = [], ...$params): bool
+    {
+        return self::connection()->hasRows($baseTable, $whereEtc, ...$params);
+    }
+
+    /**
      * Wrapper for {@see Connection::transaction()}
      *
      * @throws Throwable Re-throws any exception after rolling back

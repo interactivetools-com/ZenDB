@@ -14,7 +14,7 @@ Contents:
 
 - [Design Philosophy](#design-philosophy)
 - [DB::upsert() - DECIDED: Not adding (2026-03)](#dbupsert---decided-not-adding-2026-03)
-- [DB::exists() - DECIDED: Not adding (2026-03)](#dbexists---decided-not-adding-2026-03)
+- [DB::hasRows() - DECIDED: Added, and not as exists() (2026-12)](#dbhasrows---decided-added-and-not-as-exists-2026-12)
 - [Naming: queryLogger - DECIDED: Keep (2026-03)](#naming-querylogger---decided-keep-2026-03)
 - [DB::clone() - DECIDED: Keep (2026-03)](#dbclone---decided-keep-2026-03)
 - [Config Storage - DECIDED: Keep typed properties + credential vault (2026-03)](#config-storage---decided-keep-typed-properties--credential-vault-2026-03)
@@ -77,20 +77,34 @@ precondition. The one-liner above stays here, not in common-patterns.
 
 ---
 
-## DB::exists() - DECIDED: Not adding (2026-03)
+## DB::hasRows() - DECIDED: Added, and not as exists() (2026-12)
 
-`if (DB::count('users', ['email' => $email]))` already works (0 is falsy), and
-the `count()` docblock shows both this and the optimized form. Performance facts,
-measured on ~13,757 rows:
+A yes/no check used to be `DB::count()` in an `if`, or
+`DB::queryOne("SELECT 1 FROM ...")->isNotEmpty()`. CMS Builder had 37 of them:
+23 counted every match to test for zero, and 14 used the longer form.
 
-- `COUNT(*)` scans all matching rows; adding `LIMIT 1` does nothing (95.2ms vs 95.7ms).
-- `SELECT 1 ... LIMIT 1` stops at the first match: 77.0ms on the same data.
-- On indexed columns (the usual existence-check target) all forms perform the same.
+It runs `SELECT EXISTS(SELECT 1 FROM ...)`. Times in ms on MySQL 8.3.0 with
+131,072 rows; MariaDB 11.3.2 showed the same pattern:
 
-```php
-// The optimized form for large unindexed result sets, already a one-liner:
-if (DB::queryOne("SELECT 1 FROM ::users WHERE email = ?", $email)->isNotEmpty()) { ... }
-```
+| Check                             | `COUNT(*)` | `SELECT 1 ... LIMIT 1` | `EXISTS` |
+|-----------------------------------|------------|------------------------|----------|
+| No WHERE                          | 4.1        | 0.17                   | 0.16     |
+| Every row matches, no index       | 30.7       | 0.19                   | 0.18     |
+| No row matches, no index          | 24.8       | 24.4                   | 25.1     |
+| One row matches, indexed          | 0.18       | 0.18                   | 0.19     |
+| `ORDER BY` on an unindexed column | 114        | 332                    | 0.2      |
+
+Rejected:
+
+- **`exists()`** - the most common name in other libraries, but
+  `if (!DB::exists('accounts'))` reads as "there's no such table", and
+  `Table::exists('accounts')` is exactly that check. `DB::exists()` throws and
+  names both methods.
+- **An option on `count()`** - `count()` ends in `...$params`, so there's no
+  place for one.
+- **An opposite, such as `isEmpty()`** - `!DB::hasRows('users')` says it.
+- **Rejecting `LIMIT` and `OFFSET`, as `count()` does** - both work inside
+  `EXISTS`, and `OFFSET` answers "are there more than N?".
 
 ---
 

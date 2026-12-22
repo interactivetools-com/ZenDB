@@ -1,13 +1,13 @@
 # ZenDB AI Reference
 
 This is a consolidated reference for AI coding assistants. It contains everything
-needed to write correct ZenDB code in a single file, and covers ZenDB 1.1. For
+needed to write correct ZenDB code in a single file, and covers ZenDB 1.3. For
 human-friendly docs with tutorials and explanations, see [Getting Started](getting-started.md).
 
 Contents:
 
 - [What is ZenDB](#what-is-zendb)
-- [Querying Data](#querying-data) - select(), selectOne(), count()
+- [Querying Data](#querying-data) - select(), selectOne(), count(), hasRows()
 - [Modifying Data](#modifying-data) - insert(), update(), delete(), transaction()
 - [WHERE Condition Forms](#where-condition-forms) - array, positional ?, named :placeholders
 - [Placeholders & Parameters](#placeholders--parameters) - ?, :name, backtick identifiers, :: table prefix
@@ -107,6 +107,20 @@ Returns `int`. **Throws if you add LIMIT or OFFSET.**
 $total  = DB::count('users');
 $active = DB::count('users', ['status' => 'Active']);
 ```
+
+### DB::hasRows() - Is There a Matching Row?
+
+Returns `bool`. Use it instead of `count()` when only zero or not zero matters:
+it stops at the first match. Added in 1.3.0. There is no `DB::exists()`;
+`Table::exists('users')` checks for the table itself.
+
+```php
+if (DB::hasRows('users', ['email' => $email])) { ... }                      // email is in use
+if (DB::hasRows('users', "email = ? AND id != ?", $email, $userId)) { ... } // another user has it
+if (!DB::hasRows('users')) { ... }                                          // table is empty
+```
+
+For a JOIN: `DB::queryOne("SELECT 1 FROM ::users u JOIN ...")->isNotEmpty()`.
 
 ---
 

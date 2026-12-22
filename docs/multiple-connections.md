@@ -113,9 +113,9 @@ $signups = $reports->select('daily_signups', "signupDate >= ?", '2026-07-01');
 ```
 
 Every `DB::` query method exists as an instance method: `select()`,
-`selectOne()`, `insert()`, `update()`, `delete()`, `count()`, `query()`,
-`queryOne()`, and `transaction()` all work the same way, just called on the
-object:
+`selectOne()`, `insert()`, `update()`, `delete()`, `count()`, `hasRows()`,
+`query()`, `queryOne()`, and `transaction()` all work the same way, just
+called on the object:
 
 ```php
 $rowCount = $reports->count('daily_signups');

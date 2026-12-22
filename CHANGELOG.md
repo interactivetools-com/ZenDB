@@ -2,9 +2,15 @@
 
 > **Upgrading?** See [UPGRADING.md](UPGRADING.md) for the checks that matter, per version - tagged releases roll up every change since the previous tag. Versions bundled with CMS Builder are marked on their sections.
 
-## [1.2.3] - 2026-12-18
+## [1.3.0] - 2026-12-22
 
 > **Bundled with CMS Builder v4.1.0**
+
+### Added
+
+- **Check whether a table has a matching row** - `DB::hasRows('users', ['email' => $email])` returns `true` or `false`, and takes the same WHERE forms as `DB::count()`. It stops at the first match, so it's faster than `DB::count()` when many rows match. See [Checking for Rows](docs/querying-data.md#checking-for-rows---dbhasrows)
+
+## [1.2.3] - 2026-12-18
 
 ### Changed
 

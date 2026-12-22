@@ -9,7 +9,7 @@ Contents:
 
 - [Record Detail with 404 - `or404()`](#record-detail-with-404---or404)
 - [Missing Row or Empty Column - `orThrow()`](#missing-row-or-empty-column---orthrow)
-- [Checking a Row Exists - `DB::count()`](#checking-a-row-exists---dbcount)
+- [Checking a Row Exists - `DB::hasRows()`](#checking-a-row-exists---dbhasrows)
 - [One Value from a Query - `DB::queryOne()`](#one-value-from-a-query---dbqueryone)
 - [Insert, Then Load the New Row - `DB::insert()`](#insert-then-load-the-new-row---dbinsert)
 - [Search, Sort, and Paginate - `DB::likeContains()` and `DB::pagingSql()`](#search-sort-and-paginate---dblikecontains-and-dbpagingsql)
@@ -65,18 +65,27 @@ The first `orThrow()` throws when the query returns no row; the second throws
 when the row exists but `memberId` is null or `''` (zero counts as present).
 When something is missing, the exception says which of the two it was.
 
-## Checking a Row Exists - `DB::count()`
+## Checking a Row Exists - `DB::hasRows()`
 
-`DB::count()` returns an `int`, and `0` is falsy, so the count works directly
-in an `if` statement:
+`DB::hasRows()` returns `true` or `false`, so it works directly in an `if`
+statement. When a user edits their own profile, leave their row out of the
+check:
 
 ```php
-$emailInUse = DB::count('users', ['email' => 'john@example.com']);
-// SELECT COUNT(*) FROM `users` WHERE `email` = 'john@example.com'
+$emailInUse = DB::hasRows('users', "email = ? AND id != ?", 'john@example.com', 123);
+// SELECT EXISTS(SELECT 1 FROM `users` WHERE email = 'john@example.com' AND id != 123)
 
 if ($emailInUse) {
     echo "Email already registered";
 }
+```
+
+For a check that needs a `JOIN`, start the query with `SELECT 1 FROM`:
+
+```php
+$hasBigOrder = DB::queryOne("SELECT 1 FROM ::users u
+                               JOIN ::orders o ON o.userId = u.id
+                              WHERE u.city = ? AND o.total > ?", 'Vancouver', 500)->isNotEmpty();
 ```
 
 ## One Value from a Query - `DB::queryOne()`
@@ -311,7 +320,7 @@ Metadata queries work too:
 $hasEmailIndex = DB::query("SHOW INDEX FROM ::users")->column('Column_name')->contains('email');
 ```
 
-For a one-off check straight against the database, `DB::count()` above is
+For a one-off check straight against the database, `DB::hasRows()` above is
 the better tool; `contains()` fits when the rows are already loaded, or
 when several values get checked against the same column.
 

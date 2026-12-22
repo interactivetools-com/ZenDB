@@ -292,6 +292,13 @@ class DocsExamplesTest extends BaseTestCase
         DB::count('users', "status = ? LIMIT 5", 'Active');
     }
 
+    public function testQueryingCheckingForRows(): void
+    {
+        $this->assertTrue(DB::hasRows('users', ['city' => 'Vancouver']));
+        $this->assertSame("SELECT EXISTS(SELECT 1 FROM `test_users` WHERE `city` = 'Vancouver'\n)", DB::$mysqli->lastQuery);
+        $this->assertTrue(DB::hasRows('orders'));
+    }
+
     public function testQueryingArrayConditionBecomesInList(): void
     {
         $users = DB::select('users', ['status' => ['Active', 'Suspended']]);
@@ -1310,11 +1317,20 @@ class DocsExamplesTest extends BaseTestCase
 
     public function testCommonPatternsCheckingARowExists(): void
     {
-        $emailInUse = DB::count('users', ['city' => 'Vancouver']);
+        $emailInUse = DB::hasRows('users', "city = ? AND num != ?", 'Vancouver', 123);
 
-        $this->assertSame("SELECT COUNT(*) FROM `test_users` WHERE `city` = 'Vancouver'", DB::$mysqli->lastQuery);
-        $this->assertSame(1, $emailInUse);
-        $this->assertSame(0, DB::count('users', ['city' => 'Nowhere']));
+        $this->assertSame("SELECT EXISTS(SELECT 1 FROM `test_users` WHERE city = 'Vancouver' AND num != 123\n)", DB::$mysqli->lastQuery);
+        $this->assertTrue($emailInUse);
+
+        // the only user in Vancouver is left out of the check
+        $userNum = DB::selectOne('users', ['city' => 'Vancouver'])->num->int();
+        $this->assertFalse(DB::hasRows('users', "city = ? AND num != ?", 'Vancouver', $userNum));
+
+        $hasBigOrder = fn(int $total): bool => DB::queryOne("SELECT 1 FROM ::users u
+                               JOIN ::orders o ON o.user_id = u.num
+                              WHERE u.city = ? AND o.total_amount > ?", 'Halifax', $total)->isNotEmpty();
+        $this->assertTrue($hasBigOrder(100)); // the only order from Halifax is 175.25
+        $this->assertFalse($hasBigOrder(500));
     }
 
     public function testCommonPatternsOneValueFromQuery(): void

@@ -612,12 +612,8 @@ class Connection
      *     $total = DB::count('users');
      *     $total = DB::count('users', ['status' => 'active']);
      *
-     *     // Existence check (0 is falsy, any count is truthy)
-     *     if (DB::count('users', ['email' => $email])) { ... }
-     *
-     *     // For large unindexed result sets, queryOne() is faster because
-     *     // COUNT(*) scans all matching rows while this stops at the first:
-     *     if (DB::queryOne("SELECT id FROM ::users WHERE status = ?", 'active')->isNotEmpty()) { ... }
+     * To check whether any row matches, use hasRows(). It stops at the first match, where
+     * COUNT(*) reads every matching row.
      *
      * @param string                  $baseTable Table name (without prefix)
      * @param int|array|string|RawSql $whereEtc  WHERE and other clauses (but not LIMIT/OFFSET)
@@ -646,6 +642,39 @@ class Connection
         }
 
         return (int)$row[0];
+    }
+
+    /**
+     * Check whether a table has any matching rows. Stops at the first match.
+     *
+     *     if (DB::hasRows('users', ['email' => $email])) { ... }                      // the email is in use
+     *     if (DB::hasRows('users', "email = ? AND id != ?", $email, $userId)) { ... } // another user has it
+     *     if (!DB::hasRows('users')) { ... }                                          // the table is empty
+     *
+     * A table that doesn't exist throws. To check for the table itself, use Table::exists().
+     * For a JOIN or other custom SQL, use queryOne("SELECT 1 FROM ...")->isNotEmpty().
+     *
+     * @param string              $baseTable Table name (without prefix)
+     * @param array|string|RawSql $whereEtc  WHERE and other clauses; leave it out to check for any row at all
+     * @param mixed               ...$params Parameters to bind
+     * @return bool True when at least one row matches
+     * @throws InvalidArgumentException
+     */
+    public function hasRows(string $baseTable, array|string|RawSql $whereEtc = [], ...$params): bool
+    {
+        $fullTable               = $this->tablePrefix . $baseTable;
+        $this->mysqli->lastQuery = "SELECT EXISTS(SELECT 1 FROM `$fullTable` [WHERE ...])";
+
+        isset(DB::$safeIdentifiers[$baseTable]) || DB::assertIdentifier($baseTable, 'table name');
+
+        $this->paramValues = $this->parseParams($params);
+        $sql               = "SELECT EXISTS(SELECT 1 FROM `$fullTable` {$this->whereFromArgs($whereEtc)}\n)";  // the ) is on its own line so a WHERE that ends in a -- comment can't comment it out
+
+        $result = $this->mysqli->query($sql);
+        $row    = $result->fetch_row();
+        $result->free();
+
+        return (bool)$row[0];
     }
 
     /**

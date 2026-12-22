@@ -166,6 +166,7 @@ trait DBDeprecations
         throw match (strtolower($name)) {
             'like', 'escapelikewildcards' => new InvalidArgumentException("DB::$name() has been removed. Use DB::escape(\$value, true) or DB::likeContains(\$value) instead"),
             'identifier'                  => new InvalidArgumentException("DB::identifier() has been removed for security. Use backtick placeholders instead: `?` or `:name`"),
+            'exists'                      => new InvalidArgumentException("Unknown static method: $name. Use DB::hasRows() to check for rows, or Table::exists() to check for a table"),
             default                       => new InvalidArgumentException("Unknown static method: $name"),
         };
     }

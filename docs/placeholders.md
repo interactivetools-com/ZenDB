@@ -214,7 +214,8 @@ Five non-errors worth knowing:
   as-is: `"ORDER BY name LIMIT 10"`.
 - A query that *starts* with `SELECT 1 FROM` runs as-is, for existence
   checks: `"SELECT 1 FROM ::users WHERE email = ?"`. In a subquery, write
-  `SELECT TRUE`.
+  `SELECT TRUE`. To check one table,
+  [`DB::hasRows()`](querying-data.md#checking-for-rows---dbhasrows) is shorter.
 - Empty string literals are allowed: `"email != ''"` runs as-is. The quote
   check only rejects quotes with content between them.
 - An empty array expands to the zero-row subquery
