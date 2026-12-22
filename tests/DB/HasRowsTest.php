@@ -72,6 +72,78 @@ class HasRowsTest extends BaseTestCase
         $this->assertFalse(DB::hasRows('users', "ORDER BY num LIMIT ? OFFSET ?", 1, 20));
     }
 
+    /**
+     * hasRows() is true exactly when select() returns a row, whatever the server does with a clause
+     * inside EXISTS. Runs with 0, 1 and 2 rows, because servers read the smallest tables while they
+     * plan the query, and MyISAM and MEMORY keep an exact row count that InnoDB doesn't.
+     *
+     * LIMIT 0 isn't in the list: inside EXISTS, MySQL before 8.0.22 and MariaDB before 10.2.26,
+     * 10.3.17 and 10.4.7 ignore it and answer as if it wasn't there.
+     */
+    #[DataProvider('tableTypeProvider')]
+    public function testAgreesWithSelect(string $engine, bool $throughView): void
+    {
+        DB::$mysqli->query("DROP TABLE IF EXISTS test_has_rows_t");
+        DB::$mysqli->query("CREATE TABLE test_has_rows_t (num INT PRIMARY KEY) ENGINE=$engine");
+        DB::$mysqli->query("CREATE OR REPLACE VIEW test_has_rows_v AS SELECT num FROM test_has_rows_t");
+        $table   = $throughView ? 'has_rows_v' : 'has_rows_t';
+        $clauses = [
+            ["", []],
+            ["num > ?", [0]],
+            ["num > ?", [1]],
+            ["num > ?", [99]],
+            ["num = ? OR num IS NULL", [2]],
+            ["ORDER BY num DESC", []],
+            ["LIMIT ?", [1]],
+            ["LIMIT ? OFFSET ?", [5, 1]],
+            ["ORDER BY num LIMIT ? OFFSET ?", [5, 2]],
+            ["num > ? ORDER BY num LIMIT ? OFFSET ?", [0, 1, 1]],
+            ["GROUP BY num", []],
+            ["GROUP BY num HAVING COUNT(*) > ?", [0]],
+            ["GROUP BY num HAVING COUNT(*) > ?", [1]],
+            ["GROUP BY num LIMIT ? OFFSET ?", [5, 1]],
+            ["num = ? FOR UPDATE", [1]],
+            ["num = ? FOR UPDATE", [99]],
+            ["num IN (SELECT num FROM ::has_rows_t WHERE num > ?)", [1]],
+            ["NOT EXISTS (SELECT TRUE FROM ::has_rows_t t2 WHERE t2.num > `::$table`.num)", []],
+            ["NOT EXISTS (SELECT TRUE FROM ::has_rows_t t2 WHERE t2.num >= `::$table`.num)", []],
+        ];
+        if (!$throughView) { // a view has no primary key, so no _rowid
+            $clauses[] = ["`_rowid` = ?", [1]];
+            $clauses[] = ["`_rowid` = ?", [99]];
+        }
+
+        try {
+            $different = [];
+            foreach ([0, 1, 2] as $rowCount) {
+                if ($rowCount > 0) {
+                    DB::insert('has_rows_t', ['num' => $rowCount]);
+                }
+                foreach ($clauses as [$whereEtc, $params]) {
+                    $expected = DB::select($table, $whereEtc, ...$params)->isNotEmpty();
+                    if (DB::hasRows($table, $whereEtc, ...$params) !== $expected) {
+                        $different[] = "$rowCount rows, select() found " . ($expected ? 'some' : 'none') . ": " . DB::$mysqli->lastQuery;
+                    }
+                }
+            }
+            $this->assertSame([], $different);
+        } finally {
+            DB::$mysqli->query("DROP VIEW test_has_rows_v");
+            DB::$mysqli->query("DROP TABLE test_has_rows_t");
+        }
+    }
+
+    public static function tableTypeProvider(): array
+    {
+        return [
+            'InnoDB'         => ['InnoDB', false],
+            'MyISAM'         => ['MyISAM', false],
+            'MEMORY'         => ['MEMORY', false],
+            'view on InnoDB' => ['InnoDB', true],
+            'view on MyISAM' => ['MyISAM', true],
+        ];
+    }
+
     public function testNoWhereChecksForAnyRow(): void
     {
         DB::$mysqli->query("CREATE TEMPORARY TABLE test_has_rows (num INT)");
