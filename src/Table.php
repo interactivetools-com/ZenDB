@@ -90,23 +90,28 @@ class Table
     }
 
     /**
-     * Extract a column's default value from its columnDefinitions() SQL, as a plain value.
+     * Get a column's default value from its columnDefinitions() SQL, as plain text with no quotes around it.
      *
-     *     Table::defaultFromDefinition("varchar(255) NOT NULL DEFAULT 'draft'");           // 'draft'
-     *     Table::defaultFromDefinition("varchar(50) NOT NULL DEFAULT 'O''Brien'");         // "O'Brien"
-     *     Table::defaultFromDefinition("int NOT NULL DEFAULT 0");                          // '0'
-     *     Table::defaultFromDefinition("timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP");   // 'CURRENT_TIMESTAMP'
-     *     Table::defaultFromDefinition("datetime DEFAULT NULL");                           // null
-     *     Table::defaultFromDefinition("mediumtext NOT NULL");                             // null
-     *     Table::defaultFromDefinition("varchar(10) NOT NULL DEFAULT 'draft',");           // 'draft' - a line copied
-     *                                                                                      // from SHOW CREATE TABLE keeps its comma; that's fine
+     *     Table::defaultFromDefinition("varchar(255) NOT NULL DEFAULT 'draft'"); // "draft"
      *
-     * What comes back:
-     *   - a quoted literal: unquoted and unescaped
-     *   - an expression default (CURRENT_TIMESTAMP, or a parenthesized one like (uuid())): its SQL text
-     *   - DEFAULT NULL or no DEFAULT clause: null, because MySQL treats those the same on nullable columns
-     *   - a generated column: null. It can't have a DEFAULT clause, so any DEFAULT text in its definition
-     *     is inside the expression
+     * Input, and what it returns:
+     *
+     *     varchar(255) DEFAULT 'draft'           →  draft
+     *     varchar(50) DEFAULT 'O''Brien'         →  O'Brien
+     *     varchar(50) DEFAULT ''                 →  (an empty string)
+     *     int DEFAULT 0                          →  0                  // a string, not an int
+     *     timestamp DEFAULT CURRENT_TIMESTAMP    →  CURRENT_TIMESTAMP
+     *     varchar(20) DEFAULT (concat('a','b'))  →  (concat('a','b'))  // an expression is returned as its SQL, quotes included
+     *     datetime DEFAULT NULL                  →  null               // PHP null, not text
+     *     mediumtext NOT NULL                    →  null               // no DEFAULT; MySQL treats it the same as DEFAULT NULL on nullable columns
+     *
+     * A generated column returns null. It can't have a DEFAULT clause, so any DEFAULT text in its
+     * definition is inside the expression. A comma at the end is fine, so a line copied from
+     * SHOW CREATE TABLE works.
+     *
+     * Text and an expression can return the same thing: DEFAULT 'CURRENT_TIMESTAMP' and
+     * DEFAULT CURRENT_TIMESTAMP both return CURRENT_TIMESTAMP. To tell them apart, check
+     * the definition for the quotes.
      *
      * This is the one cross-server way to read a default: information_schema's COLUMN_DEFAULT reports
      * in incompatible forms (MariaDB returns DDL text, MySQL raw values), while SHOW CREATE TABLE is
@@ -119,7 +124,7 @@ class Table
      * no connection involved.
      *
      * @param string $definitionSql One column's definition SQL, as returned by columnDefinitions()
-     * @return string|null The default value, or null when the column has none
+     * @return string|null The default value without quotes around it, or null when the column has none
      */
     public static function defaultFromDefinition(string $definitionSql): ?string
     {
@@ -153,20 +158,7 @@ class Table
         if ($default === 'NULL') {
             return null;
         }
-        if ($default[0] === "'") { // unquote and unescape the SQL string literal
-            return strtr(substr($default, 1, -1), [
-                "''"   => "'",
-                "\\\\" => "\\",
-                "\\'"  => "'",
-                '\\"'  => '"',
-                '\\n'  => "\n",
-                '\\r'  => "\r",
-                '\\t'  => "\t",
-                '\\0'  => "\0",
-                '\\Z'  => "\x1a",
-            ]);
-        }
-        return $default;
+        return $default[0] === "'" ? TableInfo::unquoteString($default) : $default;
     }
 
     //endregion
@@ -215,6 +207,15 @@ class Table
     public static function indexes(string $baseTable, ?string $columnName = null): array
     {
         return DB::connection()->table->indexes($baseTable, $columnName);
+    }
+
+    /**
+     * Wrapper for {@see TableInfo::parseIndexes()}. Like defaultFromDefinition(), it only
+     * reads the string you pass it: no connection involved.
+     */
+    public static function parseIndexes(string $sql): array
+    {
+        return TableInfo::parseIndexes($sql);
     }
 
     //endregion

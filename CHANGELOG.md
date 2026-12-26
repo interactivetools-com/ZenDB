@@ -2,6 +2,26 @@
 
 > **Upgrading?** See [UPGRADING.md](UPGRADING.md) for the checks that matter, per version - tagged releases roll up every change since the previous tag. Versions bundled with CMS Builder are marked on their sections.
 
+## [1.4.0] - 2026-12-26
+
+> **Bundled with CMS Builder v4.2.0**
+
+### Internal
+
+Changes to the internal `Table` class. Nothing changes for code that only calls `DB::` methods.
+
+- **`Table::indexes()`** - reads SHOW CREATE TABLE instead of SHOW INDEX, so some values are different:
+
+  | Field        | Before                  | Now                                        |
+  |--------------|-------------------------|--------------------------------------------|
+  | `definition` | (new)                   | the index's SQL, for `ALTER TABLE ... ADD` |
+  | `colsCsv`    | `title(50), date`       | `title(50), date DESC`                     |
+  | `colsCsv`    | `geo(32)`               | `geo` (SPATIAL index)                      |
+  | `indexType`  | `BTREE` on most servers | `HASH`, when the index says `USING HASH`   |
+  | `indexType`  | `HASH`                  | `BTREE`, on a MEMORY table's default index |
+
+- **`Table::parseIndexes($sql)`** (new) - returns the same rows from a CREATE TABLE statement or saved index lines, without a query
+
 ## [1.3.0] - 2026-12-22
 
 > **Bundled with CMS Builder v4.1.0**

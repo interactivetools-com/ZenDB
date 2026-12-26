@@ -8,7 +8,7 @@ use RuntimeException;
 use mysqli_sql_exception;
 
 // import built-ins so calls resolve at compile time instead of per-call lookups; NamespacedCallsTest keeps this list exact
-use function array_column, array_filter, array_map, array_values, count, explode, implode, in_array, preg_grep, preg_match, preg_replace, preg_replace_callback, str_replace, str_starts_with, stripos, strlen, strpos, strtolower, strtr, substr, usort;
+use function array_column, array_filter, array_map, array_values, count, explode, implode, in_array, preg_grep, preg_match, preg_match_all, preg_replace, preg_replace_callback, preg_split, str_contains, str_replace, str_starts_with, stripos, strlen, strpos, strtolower, strtr, substr, trim, usort;
 use const MYSQLI_ASSOC, PREG_OFFSET_CAPTURE;
 
 /**
@@ -810,8 +810,8 @@ class TableInfo
      *
      *     Table::indexes('articles');
      *     // [
-     *     //     ['name' => '_auto_title',    'cols' => ['title'],                 'isAuto' => true,  'isPrimary' => false, 'isUnique' => false, 'indexType' => 'BTREE', 'isVisible' => true, 'comment' => '', 'colsCsv' => 'title',               'isFk' => false, 'isCustom' => false],
-     *     //     ['name' => 'idx_title_date', 'cols' => ['title', 'publish_date'], 'isAuto' => false, 'isPrimary' => false, 'isUnique' => true,  'indexType' => 'BTREE', 'isVisible' => true, 'comment' => '', 'colsCsv' => 'title, publish_date', 'isFk' => false, 'isCustom' => true],
+     *     //     ['name' => '_auto_title',    'cols' => ['title'],                 'isAuto' => true,  'isPrimary' => false, 'isUnique' => false, 'indexType' => 'BTREE', 'isVisible' => true, 'comment' => '', 'colsCsv' => 'title',                        'isFk' => false, 'isCustom' => false, 'definition' => 'KEY `_auto_title` (`title`)'],
+     *     //     ['name' => 'idx_title_date', 'cols' => ['title', 'publish_date'], 'isAuto' => false, 'isPrimary' => false, 'isUnique' => true,  'indexType' => 'BTREE', 'isVisible' => true, 'comment' => '', 'colsCsv' => 'title(50), publish_date DESC', 'isFk' => false, 'isCustom' => true,  'definition' => 'UNIQUE KEY `idx_title_date` (`title`(50),`publish_date` DESC)'],
      *     // ]
      *     Table::indexes('articles', 'publish_date'); // just the second one
      *
@@ -822,42 +822,35 @@ class TableInfo
      * Fields:
      *
      *     cols        // plain column names
-     *     colsCsv     // the display form of cols, with prefix lengths, e.g. 'email(10)'
+     *     colsCsv     // the display form of cols, with prefix lengths and DESC, e.g. 'email(10), date DESC'
      *     isAuto      // named with the `_auto_` prefix: the indexes CMS Builder's field editor manages
      *     isFk        // the index MySQL creates automatically to back a FOREIGN KEY constraint
      *     isCustom    // everything else except PRIMARY: added manually, e.g. straight through MySQL
-     *     indexType   // BTREE, FULLTEXT, SPATIAL, or HASH, straight from SHOW INDEX
+     *     indexType   // FULLTEXT, SPATIAL or VECTOR, HASH when the definition says USING HASH, otherwise BTREE
      *     isVisible   // false when the index is INVISIBLE (MySQL 8) or IGNORED (MariaDB)
      *     comment     // the index's COMMENT text, '' when none
+     *     definition  // the index's line from SHOW CREATE TABLE, for ALTER TABLE ... ADD
      *
      * isFk: the constrained columns need an index, and MySQL won't let you drop it while the constraint
      * exists. A UNIQUE index is never isFk, even when its columns match a constraint's: MySQL never
      * auto-creates a UNIQUE one, so the admin added it on purpose and it counts as isCustom.
      *
      * A functional index part (MySQL 8) has no column name, so cols holds the parenthesized expression,
-     * e.g. '(lower(`name`))', or '(expression)' on servers that don't report it. The columnName filter
-     * can't match one: an index on (lower(`name`)) is NOT returned when filtering by 'name', so callers
-     * cleaning up a column's indexes won't see it.
+     * e.g. '(lower(`name`))'. The columnName filter can't match one: an index on (lower(`name`)) is NOT
+     * returned when filtering by 'name', so callers cleaning up a column's indexes won't see it.
+     *
+     * An index on a MEMORY table is HASH unless it says otherwise, but SHOW CREATE TABLE doesn't print
+     * that, so its indexType is BTREE.
      *
      * @param string      $baseTable  Table name without prefix
      * @param string|null $columnName Only return indexes that include this column
-     * @return list<array{name: string, cols: list<string>, isAuto: bool, isPrimary: bool, isUnique: bool, indexType: string, isVisible: bool, comment: string, colsCsv: string, isFk: bool, isCustom: bool}>
+     * @return list<array{name: string, cols: list<string>, isAuto: bool, isPrimary: bool, isUnique: bool, indexType: string, isVisible: bool, comment: string, colsCsv: string, isFk: bool, isCustom: bool, definition: string}>
      * @throws InvalidArgumentException For names with characters outside a-z, A-Z, 0-9, _, -
+     * @throws RuntimeException When the server doesn't print names in backticks, e.g. sql_mode has ANSI_QUOTES
      */
     public function indexes(string $baseTable, ?string $columnName = null): array
     {
-        isset(DB::$safeIdentifiers[$baseTable]) || DB::assertIdentifier($baseTable, 'table name');
-        $fullTable        = $this->db->tablePrefix . $baseTable;
-        $escapedFullTable = $this->mysqli->real_escape_string($fullTable);
-
-        $result = $this->mysqli->query("SHOW INDEX FROM `$escapedFullTable`");
-        $rows   = $result->fetch_all(MYSQLI_ASSOC);
-        $result->free();
-
-        // FOREIGN KEY constraint columns: SHOW INDEX doesn't say which indexes back a constraint, so look them up separately
-        $fkColumnSets = array_column($this->foreignKeys($baseTable), 'cols');
-
-        $indexes = self::parseShowIndexRows($rows, $fkColumnSets);
+        $indexes = self::parseIndexes($this->showCreateTable($baseTable));
 
         if ($columnName !== null) {
             $colLower = strtolower($columnName);
@@ -868,50 +861,112 @@ class TableInfo
     }
 
     /**
-     * Group SHOW INDEX rows by index name and classify each index.
-     * Separate from indexes() so tests can feed it fixture rows without a database.
+     * Read the index lines in SQL text, one row per index with the same fields as indexes(). No queries run.
+     * Pass a whole CREATE TABLE statement, or only index lines, one per line, with or without the comma
+     * at the end:
      *
-     * @param array<array<string, mixed>> $rows         Rows as returned by SHOW INDEX
-     * @param list<list<string>>          $fkColumnSets Column lists of the table's FOREIGN KEY constraints, one list per constraint
-     * @return array<int|string, array{name: string, cols: list<string>, isAuto: bool, isPrimary: bool, isUnique: bool, indexType: string, isVisible: bool, comment: string, colsCsv: string, isFk: bool, isCustom: bool}> indexName => index details
+     *     Table::parseIndexes(Table::showCreateTable('articles')); // same as Table::indexes('articles')
+     *
+     *     Table::parseIndexes("KEY `idx_date` (`date` DESC,`title`(50))\nUNIQUE KEY `idx_email` (`email`)");
+     *     // [
+     *     //     ['name' => 'idx_date',  'cols' => ['date', 'title'], ..., 'colsCsv' => 'date DESC, title(50)', ..., 'definition' => 'KEY `idx_date` (`date` DESC,`title`(50))'],
+     *     //     ['name' => 'idx_email', 'cols' => ['email'],         ..., 'colsCsv' => 'email',                ..., 'definition' => 'UNIQUE KEY `idx_email` (`email`)'],
+     *     // ]
+     *
+     * Every other line is skipped, so text with no index lines returns []. isFk compares an index with the
+     * FOREIGN KEY lines in the same text, so it's always false when you pass only index lines.
+     *
+     * @param string $sql Full CREATE TABLE statement, or index lines the way SHOW CREATE TABLE prints them
+     * @return list<array{name: string, cols: list<string>, isAuto: bool, isPrimary: bool, isUnique: bool, indexType: string, isVisible: bool, comment: string, colsCsv: string, isFk: bool, isCustom: bool, definition: string}>
+     * @throws RuntimeException When an index line has no name or columns that can be read, e.g. one edited by hand
      */
-    private static function parseShowIndexRows(array $rows, array $fkColumnSets = []): array
+    public static function parseIndexes(string $sql): array
     {
-        // group rows into indexes
-        $indexes     = [];
-        $displayCols = []; // cols with prefix lengths, e.g. 'email(10)'; joined into colsCsv below
-        foreach ($rows as $row) {
-            $name           = $row['Key_name'];
-            $isHidden       = ($row['Visible'] ?? '') === 'NO' || ($row['Ignored'] ?? '') === 'YES'; // MySQL 8 INVISIBLE / MariaDB IGNORED
-            $indexes[$name] ??= [
-                'name'      => $name,
-                'cols'      => [],
-                'isAuto'    => str_starts_with($name, '_auto_'),
-                'isPrimary' => $name === 'PRIMARY',
-                'isUnique'  => empty($row['Non_unique']),
-                'indexType' => $row['Index_type'] ?? '',
-                'isVisible' => !$isHidden,
-                'comment'   => $row['Index_comment'] ?? '',
-            ];
-            // functional index parts have no column name (MySQL 8); show the expression where the server reports it
-            $col                      = $row['Column_name'] ?? (isset($row['Expression']) ? "({$row['Expression']})" : '(expression)');
-            $indexes[$name]['cols'][] = $col;
-            $displayCols[$name][]     = $col . (empty($row['Sub_part']) ? '' : "($row[Sub_part])");
+        // Swap every `name` and 'string' for a number in the same quotes, since both can hold commas, parens and
+        // words like KEY: "KEY `x, y` (`a`) COMMENT 'b'" → "KEY `0` (`1`) COMMENT '2'".
+        // A name can have a line break in it. On these lines a string can't (servers print \n), so a stray ' stays on its own line
+        $originals = [];
+        $masked    = preg_replace_callback(
+            "/`(?:[^`]++|``)*+`|'(?:[^'\\\\\r\n]++|\\\\.|'')*+'/",
+            static function (array $match) use (&$originals): string {
+                $quote                   = $match[0][0];
+                $placeholder             = $quote . count($originals) . $quote;
+                $originals[$placeholder] = $match[0];
+                return $placeholder;
+            },
+            $sql,
+        ) ?? throw new RuntimeException("parseIndexes(): a quoted name or string is too long to read"); // null at pcre.backtrack_limit
+        $nameFrom  = static fn(string $placeholder): string => str_replace('``', '`', substr($originals[$placeholder], 1, -1));
+
+        // The line that starts with ")" ends the indexes. Partitions come after it, and MySQL prints a line break in
+        // a partition's COMMENT as is, so text in one could look like an index line
+        $masked = preg_split('/^\)/m', $masked, 2)[0];
+
+        // columns of each FOREIGN KEY constraint, for isFk
+        $fkColumnSets = [];
+        preg_match_all('/^\s*(?:CONSTRAINT `\d+` )?FOREIGN KEY \(([^)]*)\)/m', $masked, $fkLines);
+        foreach ($fkLines[1] as $columnList) {
+            preg_match_all('/`\d+`/', $columnList, $names);
+            $fkColumnSets[] = array_map(static fn($name) => strtolower($nameFrom($name)), $names[0]);
         }
 
-        // classify each index:
-        //   - isFk: non-UNIQUE, and columns exactly match an FK constraint's (case-insensitive, like MySQL)
-        //   - UNIQUE never counts as isFk: MySQL doesn't auto-create UNIQUE indexes for FKs, so those are the admin's own
-        //   - exact match only, no leftmost-prefix, by design: a composite index that merely starts with the
-        //     FK columns was added by the admin (MySQL just reuses it), so it stays visible as isCustom.
-        //     Don't "fix" this into a leftmost-prefix match; TableTest pins it
-        $fkColumnSetsLower = array_map(static fn($cols) => array_map('strtolower', $cols), $fkColumnSets);
-        foreach ($indexes as $name => &$index) {
-            $index['colsCsv']  = implode(', ', $displayCols[$name]);
-            $index['isFk']     = !$index['isUnique'] && in_array(array_map('strtolower', $index['cols']), $fkColumnSetsLower, true);
-            $index['isCustom'] = !$index['isAuto'] && !$index['isPrimary'] && !$index['isFk'];
+        $indexes = [];
+        foreach (preg_split('/\r?\n/', $masked) as $line) {
+            // an index line starts with KEY, or any one word and then KEY, so a new kind of index is still found
+            if (!preg_match('/^\s*(?:(?!FOREIGN )\w+ )?KEY /', $line)) {
+                continue;
+            }
+            $definition = strtr(trim($line, " \t,"), $originals);
+            $unreadable = "parseIndexes(): can't read the name or columns in this index line: $definition";
+
+            // the word before KEY, the name (only PRIMARY KEY has none), the column list in its parens, then the rest of the line
+            preg_match('/^\s*(?:(\w+) )?KEY (?:(`\d+`) |(?<=PRIMARY KEY ))(\((?:[^()]++|(?3))*+\))(.*)$/', $line, $match) || throw new RuntimeException($unreadable);
+            [, $kind, $maskedName, $columnList, $options] = $match;
+
+            $cols        = [];
+            $displayCols = []; // cols with prefix lengths and DESC, e.g. 'email(10)'; joined into colsCsv below
+            $columns     = preg_split('/(\((?:[^()]++|(?1))*+\))(*SKIP)(*FAIL)|,/', substr($columnList, 1, -1)); // split on commas that aren't inside parens
+            foreach ($columns as $column) {
+                // a name, or an expression in parens (MySQL 8), then any length, DESC or other text
+                preg_match('/^\s*(?:(`\d+`)|(\((?:[^()]++|(?2))*+\)))(.*?)\s*$/', $column, $match) || throw new RuntimeException($unreadable);
+                [, $maskedCol, $expression, $suffix] = $match;
+
+                $col           = $expression === '' ? $nameFrom($maskedCol) : strtr($expression, $originals);
+                $cols[]        = $col;
+                $displayCols[] = $col . strtr($suffix, $originals);
+            }
+
+            // classify the index:
+            //   - isFk: non-UNIQUE, and columns exactly match an FK constraint's (case-insensitive, like MySQL)
+            //   - UNIQUE never counts as isFk: MySQL doesn't auto-create UNIQUE indexes for FKs, so those are the admin's own
+            //   - exact match only, no leftmost-prefix, by design: a composite index that merely starts with the
+            //     FK columns was added by the admin (MySQL just reuses it), so it stays visible as isCustom.
+            //     Don't "fix" this into a leftmost-prefix match; TableTest pins it
+            $isPrimary = $kind === 'PRIMARY';
+            $name      = $isPrimary ? 'PRIMARY' : $nameFrom($maskedName);
+            $isAuto    = str_starts_with($name, '_auto_');
+            $isUnique  = $isPrimary || $kind === 'UNIQUE';
+            $isFk      = !$isUnique && in_array(array_map('strtolower', $cols), $fkColumnSets, true);
+
+            $indexes[] = [
+                'name'       => $name,
+                'cols'       => $cols,
+                'isAuto'     => $isAuto,
+                'isPrimary'  => $isPrimary,
+                'isUnique'   => $isUnique,
+                'indexType'  => match (true) {
+                    in_array($kind, ['FULLTEXT', 'SPATIAL', 'VECTOR'], true) => $kind,
+                    str_contains($options, 'USING HASH')                     => 'HASH',
+                    default                                                  => 'BTREE',
+                },
+                'isVisible'  => !preg_match('/INVISIBLE|IGNORED/', $options), // MySQL 8 INVISIBLE / MariaDB IGNORED
+                'comment'    => preg_match("/COMMENT ('\d+')/", $options, $match) ? self::unquoteString($originals[$match[1]]) : '',
+                'colsCsv'    => implode(', ', $displayCols),
+                'isFk'       => $isFk,
+                'isCustom'   => !$isAuto && !$isPrimary && !$isFk,
+                'definition' => $definition,
+            ];
         }
-        unset($index);
 
         return $indexes;
     }
@@ -1072,6 +1127,41 @@ class TableInfo
             return $typeSql;
         }
         return preg_replace('/^(?!tinyint\(1\)(?! unsigned))(\w*int|year)\(\d+\)/i', '$1', $typeSql);
+    }
+
+    /**
+     * Turn a single-quoted MySQL string, e.g. from SHOW CREATE TABLE, back into plain text:
+     * removes the quotes around it and unescapes what's inside. Doesn't support double-quoted
+     * strings, which SHOW CREATE TABLE never prints.
+     *
+     *     TableInfo::unquoteString("'draft'"); // "draft"
+     *
+     * Input, and the text it returns:
+     *
+     *     'it''s'       →  it's              // SHOW CREATE TABLE prints a quote this way
+     *     'it\'s'       →  it's              // the other way to write one in SQL
+     *     'say "hi"'    →  say "hi"          // double quotes don't need an escape
+     *     'say \"hi\"'  →  say "hi"
+     *     'a\\b'        →  a\b
+     *     'a\nb'        →  a, line break, b  // \r, \t, \0 and \Z are converted too
+     *     'a\\nb'       →  a\nb              // a backslash and the letter n, not a line break
+     *
+     * @param string $quotedString One single-quoted string, with its quotes
+     * @return string The plain text, without quotes around it
+     */
+    public static function unquoteString(string $quotedString): string
+    {
+        return strtr(substr($quotedString, 1, -1), [
+            "''"   => "'",
+            "\\\\" => "\\",
+            "\\'"  => "'",
+            '\\"'  => '"',
+            '\\n'  => "\n",
+            '\\r'  => "\r",
+            '\\t'  => "\t",
+            '\\0'  => "\0",
+            '\\Z'  => "\x1a",
+        ]);
     }
 
     //endregion

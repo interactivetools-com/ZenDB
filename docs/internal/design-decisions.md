@@ -32,6 +32,7 @@ Contents:
 - [CALL Through query() - DECIDED: Won't fix (2026-11)](#call-through-query---decided-wont-fix-2026-11)
 - [Named Locks - DECIDED: withLock(), getLock(), releaseLock() (2026-11)](#named-locks---decided-withlock-getlock-releaselock-2026-11)
 - [Table Return Values - DECIDED: Columns keyed by name, indexes and foreign keys as lists (2026-11)](#table-return-values---decided-columns-keyed-by-name-indexes-and-foreign-keys-as-lists-2026-11)
+- [Table::indexes() - DECIDED: Reads SHOW CREATE TABLE, not SHOW INDEX (2026-12)](#tableindexes---decided-reads-show-create-table-not-show-index-2026-12)
 - [SELECT 1 FROM - DECIDED: Allowed at the start of a template only (2026-11)](#select-1-from---decided-allowed-at-the-start-of-a-template-only-2026-11)
 - [Failed Decryption - DECIDED: Raw bytes, no warning (2026-12)](#failed-decryption---decided-raw-bytes-no-warning-2026-12)
 - [Other Ideas Rejected (2026-03)](#other-ideas-rejected-2026-03)
@@ -556,6 +557,26 @@ Rejected:
 - **Plain lists for the two column methods** - every caller would search the
   list for the column it wants.
 - **Keyed arrays for indexes and foreign keys** - see above.
+
+---
+
+## Table::indexes() - DECIDED: Reads SHOW CREATE TABLE, not SHOW INDEX (2026-12)
+
+- An index's line in SHOW CREATE TABLE is the only place with everything
+  needed to add it again. SHOW INDEX leaves out the full-text parser,
+  `KEY_BLOCK_SIZE` and the VECTOR settings.
+- The same parser reads index lines saved as text: `Table::parseIndexes()`.
+- One thing the line leaves out is a type the engine picks by default. An
+  index on a MEMORY table is HASH, and `indexType` says BTREE.
+
+Rejected:
+
+- **A separate function that returns only the lines** - callers would match a
+  second list to the first by name.
+- **Keep SHOW INDEX and add the line from a second query** - two parsers for
+  the same thing.
+- **A list of allowed words before `KEY`** - Percona prints `CLUSTERING KEY`,
+  which wasn't on our list. Any one word counts, except `FOREIGN`.
 
 ---
 

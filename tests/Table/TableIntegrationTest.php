@@ -8,6 +8,7 @@ use Itools\ZenDB\DB;
 use Itools\ZenDB\Table;
 use Itools\ZenDB\Tests\BaseTestCase;
 use mysqli_sql_exception;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Throwable;
 
@@ -474,7 +475,7 @@ class TableIntegrationTest extends BaseTestCase
     #[Test]
     public function filtersToIndexesCoveringOneColumn(): void
     {
-        // SHOW INDEX order isn't the CREATE order, so compare as sets
+        // servers list unique indexes first, not in CREATE order, so compare as sets
         $this->assertEqualsCanonicalizing(
             ['_auto_title', 'idx_ab'],
             array_column(Table::indexes($this->baseTable, 'title'), 'name'),
@@ -504,8 +505,7 @@ class TableIntegrationTest extends BaseTestCase
     #[Test]
     public function reportsIndexTypePrefixLengthAndCommentFromTheServer(): void
     {
-        // the unit test covers these fields with fixture rows; this pins the real SHOW INDEX column
-        // names (Index_type, Sub_part, Index_comment) so a server rename can't slip through
+        // the unit test covers these fields with fixed lines; this one reads the lines the server prints
         $extraBase = $this->createSideTable('_extra', "
             email VARCHAR(50) NOT NULL,
             body  TEXT NOT NULL,
@@ -516,7 +516,7 @@ class TableIntegrationTest extends BaseTestCase
         $indexes = $this->indexesByName($extraBase);
         $this->assertSame('FULLTEXT',               $indexes['ft_body']['indexType']);
         $this->assertSame(['email'],                $indexes['idx_email']['cols'], 'cols stays plain column names');
-        $this->assertSame('email(10)',              $indexes['idx_email']['colsCsv'], 'the prefix length comes through Sub_part');
+        $this->assertSame('email(10)',              $indexes['idx_email']['colsCsv'], 'the prefix length shows in colsCsv');
         $this->assertSame('covering email lookups', $indexes['idx_email']['comment']);
     }
 
@@ -565,6 +565,96 @@ class TableIntegrationTest extends BaseTestCase
         $this->assertCount(1, $cols);
         $this->assertStringStartsWith('(', $cols[0], 'expression parts are parenthesized, not column names');
         $this->assertStringContainsStringIgnoringCase('lower', $cols[0]);
+    }
+
+    /**
+     * The kinds of index an InnoDB table can have, each on a table of its own.
+     *
+     * @return array<string, array{0: string, 1?: list<int>, 2?: array<string, mixed>}> index and any extra columns,
+     *                       error numbers from servers without this kind, fields that aren't the same as in SHOW INDEX
+     */
+    public static function indexKinds(): array
+    {
+        return [
+            'primary key'              => ["PRIMARY KEY (num, d)"],
+            'primary key with comment' => ["PRIMARY KEY (num) COMMENT 'main'"],
+            'two columns, one prefix'  => ["KEY ix (d, name(50))"],
+            'DESC'                     => ["KEY ix (d DESC, name(50))"], // MySQL 5.7 and MariaDB before 10.8 leave DESC out
+            'unique'                   => ["UNIQUE KEY ix (name)"],
+            'several, with odd names'  => ["KEY `o'brien` (d), KEY `x, y (z)` (name, d), UNIQUE KEY `a``b` (num), KEY `2024` (num, d)"],
+            'comment'                  => ["KEY ix (d) COMMENT 'it''s\\nhere, not IGNORED (\"\\\\'"],
+            'foreign key'              => ["KEY mine (parent, d), CONSTRAINT ix FOREIGN KEY (parent) REFERENCES `?` (num), parent INT"],
+            'USING BTREE'              => ["KEY ix (d) USING BTREE"],
+            'USING HASH'               => ["KEY ix (d) USING HASH"],
+            'KEY_BLOCK_SIZE'           => ["KEY ix (d) KEY_BLOCK_SIZE=8"],
+            'FULLTEXT'                 => ["FULLTEXT KEY ix (name)"],
+            'FULLTEXT parser'          => ["FULLTEXT KEY ix (name) WITH PARSER ngram", [1128]],
+            'SPATIAL'                  => ["SPATIAL KEY ix (geo), geo POINT NOT NULL", [], ['colsCsv' => 'geo']], // SHOW INDEX says geo(32)
+            'INVISIBLE'                => ["KEY ix (d) INVISIBLE", [1064]],
+            'IGNORED'                  => ["KEY ix (d) IGNORED", [1064]],
+            'expression'               => ["KEY ix ((lower(name)), d, ((num + parent)) DESC), parent INT", [1064]],
+            'unique on a TEXT column'  => ["UNIQUE KEY ix (content), content TEXT", [1170]],
+            'VECTOR'                   => ["VECTOR KEY ix (v) M=8 DISTANCE=cosine, v VECTOR(4) NOT NULL", [1064, 4161]],
+            'WITHOUT OVERLAPS'         => [
+                "UNIQUE KEY ix (num, p WITHOUT OVERLAPS), s DATE NOT NULL, e DATE NOT NULL, PERIOD FOR p (s, e)",
+                [1064],
+                ['cols' => ['num', 'p'], 'colsCsv' => 'num, p WITHOUT OVERLAPS'], // SHOW INDEX lists num, e, s
+            ],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('indexKinds')]
+    public function indexesMatchesTheServersShowIndex(string $indexSql, array $unsupportedErrors = [], array $expectedDifferences = []): void
+    {
+        try {
+            $columnsSql = "num INT NOT NULL, d DATE NOT NULL, name VARCHAR(100), " . str_replace('?', $this->fullTable, $indexSql);
+            $extraBase  = $this->createSideTable('_extra', $columnsSql);
+        } catch (mysqli_sql_exception $e) {
+            if (!in_array($e->getCode(), $unsupportedErrors, true)) {
+                throw $e;
+            }
+            $this->markTestSkipped("Server doesn't have this kind of index: {$e->getMessage()}");
+        }
+
+        // SHOW INDEX has one row per index column
+        $expected = [];
+        $colsCsv  = [];
+        foreach (DB::$mysqli->query("SHOW INDEX FROM `$this->fullTable" . "_extra`")->fetch_all(MYSQLI_ASSOC) as $row) {
+            $name            = $row['Key_name'];
+            $col             = $row['Column_name'] ?? "($row[Expression])";
+            $expected[$name] ??= [
+                'name'      => $name,
+                'cols'      => [],
+                'isUnique'  => !$row['Non_unique'],
+                'indexType' => $row['Index_type'],
+                'isVisible' => ($row['Visible'] ?? 'YES') === 'YES' && ($row['Ignored'] ?? 'NO') === 'NO',
+                'comment'   => $row['Index_comment'],
+            ];
+            $expected[$name]['cols'][] = $col;
+            $colsCsv[$name][]          = $col . ($row['Sub_part'] ? "($row[Sub_part])" : '') . ($row['Collation'] === 'D' ? ' DESC' : '');
+        }
+
+        $indexes = Table::indexes($extraBase);
+        $this->assertSame(array_column($expected, 'name'), array_column($indexes, 'name'), 'the same indexes in the same order');
+        foreach ($indexes as $index) {
+            $want = [...$expected[$index['name']], 'colsCsv' => implode(', ', $colsCsv[$index['name']]), ...$expectedDifferences];
+            if (str_contains($index['definition'], 'USING HASH')) {
+                $want['indexType'] = 'HASH'; // some servers' SHOW INDEX says BTREE
+            }
+            $this->assertSame($want, array_intersect_key($index, $want), $index['definition']);
+        }
+    }
+
+    #[Test]
+    public function indexesOnAViewOrMissingTable(): void
+    {
+        DB::$mysqli->query("CREATE VIEW `{$this->fullTable}_view` AS SELECT num FROM `$this->fullTable`");
+        $this->assertSame([], Table::indexes($this->baseTable . '_view'), 'a view has no indexes');
+
+        $this->expectException(mysqli_sql_exception::class);
+        $this->expectExceptionCode(1146);
+        Table::indexes($this->baseTable . '_missing');
     }
 
     //endregion

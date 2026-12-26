@@ -6,25 +6,28 @@ namespace Itools\ZenDB\Tests\Table;
 use Itools\ZenDB\Table;
 use Itools\ZenDB\TableInfo;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
+use RuntimeException;
 
 /**
- * Tests for the DB-free parser halves: TableInfo's parseShowIndexRows() (behind indexes()) and
+ * Tests for the DB-free parsers: Table::parseIndexes() (behind indexes()) and TableInfo's
  * parseCreateTableColumns() (behind columnDefinitions()), plus the pure string transforms
  * Table::normalizeCreateTable() and Table::defaultFromDefinition().
- * Index fixture rows use the SHOW INDEX column names (Key_name, Non_unique, Column_name), with
- * only the keys the parser reads. The parse methods are private implementation details, so
- * calls go through ReflectionMethod.
+ * parseCreateTableColumns() is a private implementation detail, so calls go through ReflectionMethod.
  */
 #[CoversClass(Table::class)]
 #[CoversClass(TableInfo::class)]
 final class TableTest extends TestCase
 {
-    private static function parse(array $rows, array $fkColumnSets = []): array
+    /**
+     * Table::parseIndexes() as indexName => index details, for tests that read one index by name.
+     */
+    private static function indexesByName(string $sql): array
     {
-        return (new ReflectionMethod(TableInfo::class, 'parseShowIndexRows'))->invoke(null, $rows, $fkColumnSets);
+        return array_column(Table::parseIndexes($sql), null, 'name');
     }
 
     private static function parseDdl(string $createTableSql): array
@@ -849,29 +852,37 @@ final class TableTest extends TestCase
     }
 
     //endregion
-    //region parseShowIndexRows()
+    //region parseIndexes()
 
     #[Test]
-    public function groupsCompositeIndexColumnsInRowOrder(): void
+    public function returnsEveryFieldInOrder(): void
     {
-        $indexes = self::parse([
-            ['Key_name' => 'idx_name_date', 'Non_unique' => 1, 'Column_name' => 'name'],
-            ['Key_name' => 'idx_name_date', 'Non_unique' => 1, 'Column_name' => 'event_date'],
-        ]);
-
-        $this->assertSame(['idx_name_date'], array_keys($indexes));
-        $this->assertSame(['name', 'event_date'], $indexes['idx_name_date']['cols']);
-        $this->assertSame('name, event_date', $indexes['idx_name_date']['colsCsv']);
+        $this->assertSame([
+            [
+                'name'       => 'idx_name_date',
+                'cols'       => ['name', 'event_date'],
+                'isAuto'     => false,
+                'isPrimary'  => false,
+                'isUnique'   => false,
+                'indexType'  => 'BTREE',
+                'isVisible'  => true,
+                'comment'    => '',
+                'colsCsv'    => 'name, event_date',
+                'isFk'       => false,
+                'isCustom'   => true,
+                'definition' => 'KEY `idx_name_date` (`name`,`event_date`)',
+            ],
+        ], Table::parseIndexes('KEY `idx_name_date` (`name`,`event_date`)'));
     }
 
     #[Test]
     public function classifiesAutoPrimaryAndCustomIndexes(): void
     {
-        $indexes = self::parse([
-            ['Key_name' => 'PRIMARY',    'Non_unique' => 0, 'Column_name' => 'num'],
-            ['Key_name' => '_auto_name', 'Non_unique' => 1, 'Column_name' => 'name'],
-            ['Key_name' => 'idx_custom', 'Non_unique' => 1, 'Column_name' => 'name'],
-        ]);
+        $indexes = self::indexesByName(<<<'__SQL__'
+              PRIMARY KEY (`num`),
+              KEY `_auto_name` (`name`),
+              KEY `idx_custom` (`name`)
+            __SQL__);
 
         $flags = array_map(fn($i) => [$i['isAuto'], $i['isPrimary'], $i['isCustom']], $indexes);
         $this->assertSame([false, true,  false], $flags['PRIMARY'],    'PRIMARY is neither auto nor custom');
@@ -880,17 +891,16 @@ final class TableTest extends TestCase
     }
 
     #[Test]
-    public function readsUniqueFlagFromIntOrStringNonUnique(): void
+    public function primaryAndUniqueIndexesAreUnique(): void
     {
-        // mysqli can return Non_unique as an int or a numeric string depending on the driver setup
-        $indexes = self::parse([
-            ['Key_name' => 'idx_unique_int', 'Non_unique' => 0,   'Column_name' => 'a'],
-            ['Key_name' => 'idx_unique_str', 'Non_unique' => '0', 'Column_name' => 'b'],
-            ['Key_name' => 'idx_plain',      'Non_unique' => 1,   'Column_name' => 'c'],
-        ]);
+        $indexes = self::indexesByName(<<<'__SQL__'
+            PRIMARY KEY (`a`)
+            UNIQUE KEY `idx_unique` (`b`)
+            KEY `idx_plain` (`c`)
+            __SQL__);
 
-        $this->assertTrue($indexes['idx_unique_int']['isUnique']);
-        $this->assertTrue($indexes['idx_unique_str']['isUnique']);
+        $this->assertTrue($indexes['PRIMARY']['isUnique']);
+        $this->assertTrue($indexes['idx_unique']['isUnique']);
         $this->assertFalse($indexes['idx_plain']['isUnique']);
     }
 
@@ -900,11 +910,11 @@ final class TableTest extends TestCase
         // MySQL auto-creates an index (no _auto_ prefix; its name varies by server) to back a FOREIGN KEY.
         // Index column and constraint column use different casing to prove the match is case-insensitive
         // on both sides, like MySQL itself.
-        $indexes = self::parse([
-            ['Key_name' => 'bug_test',      'Non_unique' => 1, 'Column_name' => 'Bug_Test'],
-            ['Key_name' => 'idx_composite', 'Non_unique' => 1, 'Column_name' => 'Bug_Test'],
-            ['Key_name' => 'idx_composite', 'Non_unique' => 1, 'Column_name' => 'status'],
-        ], [['BUG_TEST']]);
+        $indexes = self::indexesByName(<<<'__SQL__'
+              KEY `bug_test` (`Bug_Test`),
+              KEY `idx_composite` (`Bug_Test`,`status`),
+              CONSTRAINT `bug_test` FOREIGN KEY (`BUG_TEST`) REFERENCES `parent` (`num`)
+            __SQL__);
 
         $this->assertTrue($indexes['bug_test']['isFk'], 'exact column match backs the FK');
         $this->assertFalse($indexes['bug_test']['isCustom'], "FK-backing index isn't custom, so it can't block erasing the field");
@@ -918,9 +928,10 @@ final class TableTest extends TestCase
         // a hand-added UNIQUE index on an FK column (e.g. enforcing one-to-one) matches the constraint's
         // columns, but it's a rule the admin should see, not FK bookkeeping - MySQL never auto-creates a
         // UNIQUE backing index, so it must classify as custom and stay visible
-        $indexes = self::parse([
-            ['Key_name' => 'uq_customer', 'Non_unique' => 0, 'Column_name' => 'customer_id'],
-        ], [['customer_id']]);
+        $indexes = self::indexesByName(<<<'__SQL__'
+              UNIQUE KEY `uq_customer` (`customer_id`),
+              CONSTRAINT `fk_customer` FOREIGN KEY (`customer_id`) REFERENCES `customers` (`num`)
+            __SQL__);
 
         $this->assertFalse($indexes['uq_customer']['isFk']);
         $this->assertTrue($indexes['uq_customer']['isCustom']);
@@ -929,80 +940,219 @@ final class TableTest extends TestCase
     #[Test]
     public function functionalIndexPartsShowAsExpression(): void
     {
-        // MySQL 8 functional index parts have Column_name = NULL; with no Expression column reported
-        // (servers before 8.0.13) the placeholder '(expression)' stands in
-        $indexes = self::parse([
-            ['Key_name' => 'idx_func', 'Non_unique' => 1, 'Column_name' => null],
-            ['Key_name' => 'idx_func', 'Non_unique' => 1, 'Column_name' => 'status'],
-        ]);
+        // an expression can hold quoted names, commas and parens, and its strings can hold any of those too
+        $indexes = self::indexesByName(<<<'__SQL__'
+            KEY `idx_func` ((lower(`name`)),`status`)
+            KEY `idx_text` ((concat(`name`,_utf8mb4'x, (`y')),`status`(20) DESC)
+            __SQL__);
 
-        $this->assertSame(['(expression)', 'status'], $indexes['idx_func']['cols']);
-        $this->assertSame('(expression), status', $indexes['idx_func']['colsCsv']);
+        $this->assertSame(['(lower(`name`))', 'status'], $indexes['idx_func']['cols']);
+        $this->assertSame('(lower(`name`)), status', $indexes['idx_func']['colsCsv']);
+        $this->assertSame(["(concat(`name`,_utf8mb4'x, (`y'))", 'status'], $indexes['idx_text']['cols']);
+        $this->assertSame("(concat(`name`,_utf8mb4'x, (`y')), status(20) DESC", $indexes['idx_text']['colsCsv']);
     }
 
     #[Test]
-    public function functionalIndexPartsShowTheReportedExpression(): void
+    public function textAfterAColumnShowsInColsCsvButNotCols(): void
     {
-        // MySQL 8.0.13+ reports the expression in SHOW INDEX's Expression column
-        $indexes = self::parse([
-            ['Key_name' => 'idx_func', 'Non_unique' => 1, 'Column_name' => null, 'Expression' => 'lower(`name`)'],
-        ]);
-
-        $this->assertSame(['(lower(`name`))'], $indexes['idx_func']['cols']);
-    }
-
-    #[Test]
-    public function prefixLengthShowsInColsCsvButNotCols(): void
-    {
-        // KEY `idx_email` (`email`(10), `status`) - SHOW INDEX reports the prefix length in Sub_part.
-        // Like Non_unique, mysqli can return Sub_part as an int or a numeric string, so cover both.
-        $indexes = self::parse([
-            ['Key_name' => 'idx_email', 'Non_unique' => 1, 'Column_name' => 'email', 'Sub_part' => 10],
-            ['Key_name' => 'idx_email', 'Non_unique' => 1, 'Column_name' => 'status'],
-            ['Key_name' => 'idx_body',  'Non_unique' => 1, 'Column_name' => 'body',  'Sub_part' => '191'],
-        ]);
+        $indexes = self::indexesByName(<<<'__SQL__'
+            KEY `idx_email` (`email`(10),`status`)
+            KEY `idx_date` (`date` DESC,`title`(50) DESC)
+            UNIQUE KEY `idx_period` (`num`,`p` WITHOUT OVERLAPS)
+            KEY `idx_new` ( `num` , `name` NEWOPTION 'x, y' )
+            __SQL__);
 
         $this->assertSame(['email', 'status'], $indexes['idx_email']['cols'], 'cols stays plain column names for FK/column matching');
         $this->assertSame('email(10), status', $indexes['idx_email']['colsCsv'], 'colsCsv is the display form');
-        $this->assertSame('body(191)', $indexes['idx_body']['colsCsv'], 'string Sub_part works too');
+        $this->assertSame(['date', 'title'], $indexes['idx_date']['cols']);
+        $this->assertSame('date DESC, title(50) DESC', $indexes['idx_date']['colsCsv']);
+        $this->assertSame(['num', 'p'], $indexes['idx_period']['cols']);
+        $this->assertSame('num, p WITHOUT OVERLAPS', $indexes['idx_period']['colsCsv']);
+        $this->assertSame(['num', 'name'], $indexes['idx_new']['cols']);
+        $this->assertSame("num, name NEWOPTION 'x, y'", $indexes['idx_new']['colsCsv'], "text we don't know shows as printed");
     }
 
     #[Test]
     public function capturesIndexTypeVisibilityAndComment(): void
     {
-        $indexes = self::parse([
-            ['Key_name' => 'idx_ft',      'Non_unique' => 1, 'Column_name' => 'body', 'Index_type' => 'FULLTEXT'],
-            ['Key_name' => 'idx_hidden',  'Non_unique' => 1, 'Column_name' => 'a',    'Index_type' => 'BTREE', 'Visible' => 'NO'],
-            ['Key_name' => 'idx_ignored', 'Non_unique' => 1, 'Column_name' => 'b',    'Index_type' => 'BTREE', 'Ignored' => 'YES'],
-            ['Key_name' => 'idx_shown',   'Non_unique' => 1, 'Column_name' => 'd',    'Index_type' => 'BTREE', 'Visible' => 'YES'],
-            ['Key_name' => 'idx_noted',   'Non_unique' => 1, 'Column_name' => 'c',    'Index_type' => 'BTREE', 'Index_comment' => 'covering index for reports'],
-        ]);
+        $indexes = self::indexesByName(<<<'__SQL__'
+            FULLTEXT KEY `idx_ft` (`body`) /*!50100 WITH PARSER `ngram` */
+            SPATIAL KEY `idx_geo` (`geo`)
+            VECTOR KEY `idx_vec` (`v`) `M`=8
+            KEY `idx_hash` (`a`) USING HASH
+            KEY `idx_btree` (`a`) USING BTREE
+            KEY `idx_hidden` (`a`) /*!80000 INVISIBLE */
+            KEY `idx_ignored` (`b`) IGNORED
+            KEY `idx_noted` (`c`) COMMENT 'it''s\nhere, not USING HASH or IGNORED'
+            __SQL__);
 
-        $this->assertSame('FULLTEXT', $indexes['idx_ft']['indexType']);
-        $this->assertTrue($indexes['idx_ft']['isVisible'], 'no Visible/Ignored column (MySQL 5.7) means visible');
+        $types = array_column($indexes, 'indexType', 'name');
+        $this->assertSame([
+            'idx_ft'      => 'FULLTEXT',
+            'idx_geo'     => 'SPATIAL',
+            'idx_vec'     => 'VECTOR',
+            'idx_hash'    => 'HASH',
+            'idx_btree'   => 'BTREE',
+            'idx_hidden'  => 'BTREE',
+            'idx_ignored' => 'BTREE',
+            'idx_noted'   => 'BTREE',
+        ], $types);
+        $this->assertTrue($indexes['idx_ft']['isVisible']);
         $this->assertSame('', $indexes['idx_ft']['comment']);
-        $this->assertFalse($indexes['idx_hidden']['isVisible'], 'MySQL 8 reports invisible indexes as Visible=NO');
-        $this->assertFalse($indexes['idx_ignored']['isVisible'], 'MariaDB reports them as Ignored=YES');
-        $this->assertTrue($indexes['idx_shown']['isVisible'], "MySQL 8's normal Visible=YES stays visible");
-        $this->assertSame('covering index for reports', $indexes['idx_noted']['comment']);
+        $this->assertFalse($indexes['idx_hidden']['isVisible'], 'how MySQL 8 prints a hidden index');
+        $this->assertFalse($indexes['idx_ignored']['isVisible'], 'how MariaDB prints one');
+        $this->assertTrue($indexes['idx_noted']['isVisible'], "words in a comment aren't settings");
+        $this->assertSame("it's\nhere, not USING HASH or IGNORED", $indexes['idx_noted']['comment']);
     }
 
     #[Test]
-    public function returnsEmptyArrayForNoRows(): void
+    public function readsNamesWithQuotesCommasParensAndLineBreaks(): void
     {
-        // a table with no indexes (or a filtered-to-nothing result) must not produce a stray entry
-        $this->assertSame([], self::parse([]));
-        $this->assertSame([], self::parse([], [['a', 'b']]));
+        $sql = "KEY `o'brien` (`o'brien`)\nKEY `x, y (z)` (`a``b`),\nKEY `two\nKEY ``lines``` (`c\n  KEY`,`0`)";
+
+        $indexes = self::indexesByName($sql);
+        $cols    = array_column($indexes, 'cols', 'name');
+        $this->assertSame([
+            "o'brien"          => ["o'brien"],
+            'x, y (z)'         => ['a`b'],
+            "two\nKEY `lines`" => ["c\n  KEY", '0'],
+        ], $cols);
+        $this->assertSame("KEY `two\nKEY ``lines``` (`c\n  KEY`,`0`)", $indexes["two\nKEY `lines`"]['definition']);
+    }
+
+    /**
+     * @return array<string, array{string, bool}> line, and whether it's an index
+     */
+    public static function linesInACreateTable(): array
+    {
+        return [
+            'plain'                      => ['KEY `ix` (`a`)', true],
+            'primary'                    => ['PRIMARY KEY (`num`)', true],
+            'primary with options'       => ["PRIMARY KEY (`num`) COMMENT 'main'", true],
+            'any one word before KEY'    => ['CLUSTERING KEY `ix` (`a`)', true],
+            'foreign key'                => ['CONSTRAINT `fk` FOREIGN KEY (`a`) REFERENCES `t` (`num`)', false],
+            'foreign key without a name' => ['FOREIGN KEY (`a`) REFERENCES `t` (`num`)', false],
+            'column named KEY'           => ['`KEY` int DEFAULT NULL', false],
+            'column named UNIQUE KEY'    => ['`UNIQUE KEY` int DEFAULT NULL', false],
+            'check constraint'           => ["CONSTRAINT `c` CHECK (`a` <> 'KEY `ix` (`a`)')", false],
+            'period'                     => ['PERIOD FOR `p` (`s`, `e`)', false],
+            'partition by key'           => ['PARTITION BY KEY (`num`)', false],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('linesInACreateTable')]
+    public function findsTheIndexLines(string $line, bool $isIndex): void
+    {
+        $this->assertCount($isIndex ? 1 : 0, Table::parseIndexes($line));
+        $this->assertCount($isIndex ? 1 : 0, Table::parseIndexes("  $line,"));
+    }
+
+    #[Test]
+    public function ignoresIndexLinesInsideOtherText(): void
+    {
+        // the way MySQL 8 prints it: \n in a column's text, but a real line break in a partition's COMMENT
+        $sql = <<<'__SQL__'
+            CREATE TABLE `t` (
+              `num` int NOT NULL COMMENT 'x\n  KEY `fake1` (`num`),\n',
+              `KEY` int DEFAULT NULL,
+              `name` varchar(50) DEFAULT 'it''s\nKEY `fake2` (`num`)',
+              PRIMARY KEY (`num`),
+              KEY `real_ix` (`KEY`,`name`(10))
+            ) ENGINE=InnoDB COMMENT='x\nKEY `fake3` (`num`)'
+            /*!50100 PARTITION BY RANGE (`num`)
+            (PARTITION p0 VALUES LESS THAN MAXVALUE COMMENT = 'x
+            KEY `fake4` (`num`)' ENGINE = InnoDB) */
+            __SQL__;
+
+        $this->assertSame(['PRIMARY', 'real_ix'], array_column(Table::parseIndexes($sql), 'name'));
+    }
+
+    #[Test]
+    public function definitionIsTheLineWithoutItsIndentOrComma(): void
+    {
+        $line = "KEY `ix` (`a`(20),`b` DESC) COMMENT 'it''s\\nhere,'";
+
+        foreach ([$line, "$line,", "  $line,", "$line, ", "\t$line\r\n", "  $line,\r\n  KEY `ix2` (`b`)"] as $sql) {
+            $this->assertSame($line, Table::parseIndexes($sql)[0]['definition'], json_encode($sql, JSON_THROW_ON_ERROR));
+        }
+    }
+
+    #[Test]
+    public function readsEveryLineWhateverTheLineEndings(): void
+    {
+        $lines = ['PRIMARY KEY (`num`)', 'KEY `a` (`a`)', '', "KEY `b` (`b`) COMMENT 'x'"];
+
+        foreach (["\n", "\r\n", ",\n", ",\r\n"] as $lineEnd) {
+            $definitions = array_column(Table::parseIndexes(implode($lineEnd, $lines) . $lineEnd), 'definition');
+            $this->assertSame([$lines[0], $lines[1], $lines[3]], $definitions, json_encode($lineEnd, JSON_THROW_ON_ERROR));
+        }
+    }
+
+    #[Test]
+    public function strayQuoteDoesNotHideTheLinesAfterIt(): void
+    {
+        $sql = "-- don't drop these\nKEY `a` (`a`)\nKEY `b` (`b`)\n-- it's used by reports";
+
+        $this->assertSame(['a', 'b'], array_column(Table::parseIndexes($sql), 'name'));
+    }
+
+    #[Test]
+    public function throwsWhenAStringReachesTheRegexLimit(): void
+    {
+        $limit = ini_set('pcre.backtrack_limit', '10');
+        try {
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage('parseIndexes(): a quoted name or string is too long to read');
+            Table::parseIndexes("KEY `ix` (`a`) COMMENT '" . str_repeat("a''", 1000) . "'");
+        } finally {
+            ini_set('pcre.backtrack_limit', $limit);
+        }
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function unreadableIndexLines(): array
+    {
+        return [
+            'no backticks'           => ['KEY ix (a)'],
+            'no backticks, unique'   => ['UNIQUE KEY ix (a)'],
+            'no name'                => ['KEY (`a`)'],
+            'no columns'             => ['KEY `ix` ()'],
+            'column not in quotes'   => ['KEY `ix` (`a`,b)'],
+            'comma after a column'   => ['KEY `ix` (`a`,)'],
+            'no closing paren'       => ['KEY `ix` (`a`'],
+            'primary without parens' => ['PRIMARY KEY `num`'],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('unreadableIndexLines')]
+    public function throwsOnAnIndexLineItCannotRead(string $line): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage("parseIndexes(): can't read the name or columns in this index line: $line");
+
+        Table::parseIndexes("KEY `fine` (`a`),\n  $line,\nKEY `also_fine` (`a`)");
+    }
+
+    #[Test]
+    public function returnsEmptyArrayWhenThereAreNoIndexLines(): void
+    {
+        $this->assertSame([], Table::parseIndexes(''));
+        $this->assertSame([], Table::parseIndexes("CREATE TABLE `t` (\n  `num` int DEFAULT NULL\n) ENGINE=InnoDB"));
+        $this->assertSame([], Table::parseIndexes("CREATE VIEW `v` AS select 'x\\nKEY `fake` (`num`)' AS `c`"));
     }
 
     #[Test]
     public function matchesMultiColumnForeignKeyInColumnOrder(): void
     {
         // a composite FK is backed by an index whose columns equal the constraint's, in order
-        $indexes = self::parse([
-            ['Key_name' => 'idx_fk', 'Non_unique' => 1, 'Column_name' => 'a'],
-            ['Key_name' => 'idx_fk', 'Non_unique' => 1, 'Column_name' => 'b'],
-        ], [['a', 'b']]);
+        $indexes = self::indexesByName(<<<'__SQL__'
+              KEY `idx_fk` (`a`,`b`),
+              CONSTRAINT `fk` FOREIGN KEY (`a`, `b`) REFERENCES `parent` (`x`, `y`)
+            __SQL__);
 
         $this->assertTrue($indexes['idx_fk']['isFk'], 'exact multi-column match backs the FK');
         $this->assertFalse($indexes['idx_fk']['isCustom'], "FK-backing index isn't custom");
@@ -1014,10 +1164,10 @@ final class TableTest extends TestCase
         // MySQL requires the FK columns to be the index's leftmost prefix in order, so (b, a) does NOT
         // back a FK on (a, b). The whole-array strict compare in the parser depends on this - a refactor
         // that sorts columns before comparing would silently break FK detection, so pin the behavior.
-        $indexes = self::parse([
-            ['Key_name' => 'idx_ba', 'Non_unique' => 1, 'Column_name' => 'b'],
-            ['Key_name' => 'idx_ba', 'Non_unique' => 1, 'Column_name' => 'a'],
-        ], [['a', 'b']]);
+        $indexes = self::indexesByName(<<<'__SQL__'
+              KEY `idx_ba` (`b`,`a`),
+              CONSTRAINT `fk` FOREIGN KEY (`a`, `b`) REFERENCES `parent` (`x`, `y`)
+            __SQL__);
 
         $this->assertFalse($indexes['idx_ba']['isFk'], 'reversed column order is not an FK-backing match');
         $this->assertTrue($indexes['idx_ba']['isCustom']);
@@ -1027,11 +1177,25 @@ final class TableTest extends TestCase
     public function matchesAgainstAnyOfSeveralForeignKeyConstraints(): void
     {
         // a table can have several FKs; an index backs one if it matches ANY constraint's column set
-        $indexes = self::parse([
-            ['Key_name' => 'idx_second', 'Non_unique' => 1, 'Column_name' => 'owner_num'],
-        ], [['parent_num'], ['owner_num']]);
+        $indexes = self::indexesByName(<<<'__SQL__'
+              KEY `idx_second` (`owner_num`),
+              CONSTRAINT `fk_1` FOREIGN KEY (`parent_num`) REFERENCES `parent` (`num`),
+              CONSTRAINT `fk_2` FOREIGN KEY (`owner_num`) REFERENCES `owners` (`num`)
+            __SQL__);
 
         $this->assertTrue($indexes['idx_second']['isFk'], 'matches the second constraint');
+    }
+
+    #[Test]
+    public function matchesAForeignKeyWithNoConstraintName(): void
+    {
+        // CMS Builder's backups save the line this way
+        $indexes = self::indexesByName(<<<'__SQL__'
+              KEY `idx_owner` (`owner_num`),
+              FOREIGN KEY (`owner_num`) REFERENCES `owners` (`num`)
+            __SQL__);
+
+        $this->assertTrue($indexes['idx_owner']['isFk']);
     }
 
     #[Test]
@@ -1041,10 +1205,10 @@ final class TableTest extends TestCase
         // parent_num alone (the FK column is its leftmost prefix), but the admin added that composite
         // on purpose, so it must stay visible as custom in the Database Editor. Only an EXACT column
         // match counts as FK bookkeeping. Don't "fix" the parser into a leftmost-prefix match.
-        $indexes = self::parse([
-            ['Key_name' => 'idx_fkcomposite', 'Non_unique' => 1, 'Column_name' => 'parent_num'],
-            ['Key_name' => 'idx_fkcomposite', 'Non_unique' => 1, 'Column_name' => 'sort_date'],
-        ], [['parent_num']]);
+        $indexes = self::indexesByName(<<<'__SQL__'
+              KEY `idx_fkcomposite` (`parent_num`,`sort_date`),
+              CONSTRAINT `fk` FOREIGN KEY (`parent_num`) REFERENCES `parent` (`num`)
+            __SQL__);
 
         $this->assertFalse($indexes['idx_fkcomposite']['isFk']);
         $this->assertTrue($indexes['idx_fkcomposite']['isCustom']);
