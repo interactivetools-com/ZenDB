@@ -4,9 +4,11 @@ An index on a TEXT, BLOB or long VARCHAR column needs a prefix length, and the s
 don't agree on which lengths they take: one refuses a length that another shortens with a
 warning. This page checks one prefix rule for creating an index, on every supported
 database server. The rule: TEXT and BLOB types get `(768)`, `VARCHAR(n)` and
-`VARBINARY(n)` get `(min(n, 768))`, and every other type gets no prefix.
+`VARBINARY(n)` get `(min(n, 768))`, and every other type gets no prefix. It also shows
+how each server prints every kind of index, and what happens when that line is added to
+a table again.
 
-*Generated 2026-11-19 from 19 servers. Every result is in [index-rules-matrix-data.md](data/index-rules-matrix-data.md).*
+*Generated 2026-12-26 from 19 servers. Every result is in [index-rules-matrix-data.md](data/index-rules-matrix-data.md).*
 
 ## The Short Version
 
@@ -24,6 +26,9 @@ database server. The rule: TEXT and BLOB types get `(768)`, `VARCHAR(n)` and
   uses the index. `(250)` is a real prefix index, and ORDER BY does a filesort
 - **These numbers are for ROW_FORMAT=DYNAMIC**, the default on all 19 servers. A COMPACT
   or REDUNDANT table stops at 767 bytes, which is 191 utf8mb4 characters
+- **An index line from SHOW CREATE TABLE can be added back with ALTER TABLE.** The line
+  came back the same on every server that printed it. On another server a few kinds
+  give an error or lose a setting
 
 ## The Prefix for Each Column Type
 
@@ -89,6 +94,33 @@ and MariaDB 10.6+ and MySQL/Percona 8.0+ don't have it.
 |---|---|---|
 | `JSON` | Error 3152 on every version | 10.2.6 has no JSON type (error 1064 at CREATE TABLE). 10.2.7 thru 10.3 treat it as `LONGTEXT` and give error 1170. 10.4+ index it at 768 with warning 1071 |
 | `GEOMETRY` | Error 1170 on 5.7. On 8.0+ error 1252 "All parts of a SPATIAL index must be NOT NULL" | Error 1170 thru 10.3. 10.4+ index it at 3072 with warning 1071 |
+
+## How Each Kind of Index Prints
+
+Each case adds one index to a new table, reads its line from SHOW CREATE TABLE, drops the
+index, and adds the line back with `ALTER TABLE ... ADD`. The line came back the same on
+every server that printed one.
+
+UNIQUE and plain indexes, prefix lengths, `USING BTREE`, COMMENT, FULLTEXT and SPATIAL
+print the same on all 19 servers. The rest depend on the server:
+
+| Index | Printed by | On the other servers |
+|---|---|---|
+| `DESC` | MySQL/Percona 8.0+, MariaDB 10.11+ | Accepted, but the index is ascending |
+| `/*!80000 INVISIBLE */` | MySQL/Percona 8.0+ | Accepted, but the index isn't hidden |
+| `IGNORED` | MariaDB 10.6+ | Error 1064 |
+| An expression, `((concat(...)))` | MySQL/Percona 8.0+ | Error 1064 |
+| UNIQUE on a TEXT column with no prefix | MariaDB 10.4+, with `USING HASH` | Error 1170 |
+| `/*!50100 WITH PARSER ... */` with `ngram` | MySQL and Percona | Error 1128 on MariaDB |
+| `VECTOR KEY` | MariaDB 11.8+ | No VECTOR column type; error 1064 on MySQL 9.6+ |
+| `USING HASH`, `KEY_BLOCK_SIZE` | MySQL/Percona 5.7, MariaDB | Accepted, but left out of the line |
+
+`INVISIBLE` outside a comment, the way it's typed, is error 1064 on MySQL/Percona 5.7 and
+MariaDB.
+
+SHOW INDEX has no column for `KEY_BLOCK_SIZE`, the full-text parser or the VECTOR
+settings, and reports `USING HASH` as BTREE everywhere but MariaDB 11.8+. The SHOW CREATE
+TABLE line is the only place that has all of an index.
 
 ## Full Results
 

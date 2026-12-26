@@ -18,6 +18,8 @@ declare(strict_types=1);
  * ENGINE=InnoDB ROW_FORMAT=DYNAMIC CHARSET=utf8mb4, no COLLATE. Each case creates
  * table `t` with one column `col` and runs CREATE INDEX `_auto_col` on it, then
  * reads back SHOW INDEX Sub_part and the index line from SHOW CREATE TABLE.
+ * Question 8 adds one line of each index kind with ALTER TABLE, the way a saved
+ * SHOW CREATE TABLE line would be added again.
  *
  * Connects with the same DB_* env vars as the test suite (see phpunit.xml.dist).
  * DB_LABEL names the server in the JSON output, e.g. "mariadb:10.6" from the CI matrix.
@@ -108,6 +110,78 @@ function indexDetails(mysqli $mysqli): array
     $create   = $mysqli->query("SHOW CREATE TABLE t")->fetch_row()[1];
     preg_match('/^\s*(KEY `_auto_col`.*?),?$/m', $create, $m);
     return ['sub_part' => (string)$subPart, 'show_create' => $m[1] ?? '(no KEY line found)'];
+}
+
+/**
+ * Add one index line to a new table with ALTER TABLE, read back how SHOW CREATE TABLE
+ * prints it and what SHOW INDEX reports, then drop the index and add the printed line.
+ *
+ * The line is written the way SHOW CREATE TABLE writes one, and the index is named `ix`:
+ *
+ *     indexLineCase($mysqli, 'KEY `ix` (`d` DESC)');
+ *     indexLineCase($mysqli, 'SPATIAL KEY `ix` (`geo`)', ', geo POINT NOT NULL');
+ *
+ * Result keys: the same as indexCase(), with everything read back in note.
+ */
+function indexLineCase(mysqli $mysqli, string $line, string $extraColumn = ''): array
+{
+    $mysqli->query("DROP TABLE IF EXISTS t");
+    try {
+        $mysqli->query("CREATE TABLE t (num INT NOT NULL AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255), d DATETIME, content MEDIUMTEXT$extraColumn) ENGINE=InnoDB ROW_FORMAT=DYNAMIC CHARSET=utf8mb4");
+    } catch (mysqli_sql_exception $e) {
+        return ['ok' => false, 'table_error' => true, 'code' => $e->getCode(), 'error' => $e->getMessage()];
+    }
+
+    try {
+        $mysqli->query("ALTER TABLE t ADD $line");
+    } catch (mysqli_sql_exception $e) {
+        return ['ok' => false, 'code' => $e->getCode(), 'error' => $e->getMessage()];
+    }
+
+    $warnings = [];
+    if ($mysqli->warning_count > 0) {
+        foreach ($mysqli->query("SHOW WARNINGS")->fetch_all(MYSQLI_ASSOC) as $w) {
+            $warnings[] = "$w[Code]: $w[Message]";
+        }
+    }
+
+    // SHOW INDEX has a row per column. Collation is A or D
+    $parts = [];
+    $rows  = $mysqli->query("SHOW INDEX FROM t WHERE Key_name = 'ix'")->fetch_all(MYSQLI_ASSOC);
+    foreach ($rows as $row) {
+        $column  = $row['Column_name'] ?? 'Expression=' . ($row['Expression'] ?? 'NULL');
+        $prefix  = $row['Sub_part'] === null ? '' : "($row[Sub_part])";
+        $parts[] = "$column$prefix " . ($row['Collation'] ?? 'NULL');
+    }
+    $showIndex = implode(', ', $parts) . " {$rows[0]['Index_type']}";
+    // A hidden index: Visible=NO on MySQL 8.0+, Ignored=YES on MariaDB 10.6+
+    foreach (['Visible' => 'NO', 'Ignored' => 'YES'] as $key => $hidden) {
+        if (($rows[0][$key] ?? '') === $hidden) {
+            $showIndex .= " $key=$hidden";
+        }
+    }
+
+    $printed = printedIndexLine($mysqli);
+    try {
+        $mysqli->query("ALTER TABLE t DROP INDEX ix");
+        $mysqli->query("ALTER TABLE t ADD $printed");
+        $again     = printedIndexLine($mysqli);
+        $addedBack = $again === $printed ? 'same' : $again;
+    } catch (mysqli_sql_exception $e) {
+        $addedBack = "ERR {$e->getCode()} {$e->getMessage()}";
+    }
+
+    return ['ok' => true, 'warnings' => $warnings, 'note' => "$printed -- SHOW INDEX: $showIndex -- added back: $addedBack"];
+}
+
+/**
+ * The SHOW CREATE TABLE line for the index `ix` on table t, without its trailing comma.
+ */
+function printedIndexLine(mysqli $mysqli): string
+{
+    $create = $mysqli->query("SHOW CREATE TABLE t")->fetch_row()[1];
+    preg_match('/^\s*((?:\w+ )?KEY `ix`.*?),?$/m', $create, $m); // an optional UNIQUE, FULLTEXT, SPATIAL or VECTOR, then KEY `ix`
+    return $m[1] ?? '(no KEY line found)';
 }
 
 /**
@@ -321,3 +395,30 @@ preg_match_all('/^\s*(`col2?` .*?),?$/m', $mysqli->query("SHOW CREATE TABLE t")-
 $q7['SHOW CREATE TABLE column lines'] = ['ok' => true, 'warnings' => [], 'note' => implode(' / ', $m[1])];
 $report['questions']['7. Case of the type name'] = $q7;
 printQuestion('7. Case of the type name', $q7);
+
+//
+// Q8. How SHOW CREATE TABLE prints each kind of index, and whether that line can be added
+// back. The spellings only some servers print (INVISIBLE, IGNORED, WITH PARSER, VECTOR)
+// run on every server, to show what happens when a line moves from one server to another
+//
+$q8 = [
+    'UNIQUE'                      => indexLineCase($mysqli, 'UNIQUE KEY `ix` (`name`)'),
+    'UNIQUE on TEXT, no prefix'   => indexLineCase($mysqli, 'UNIQUE KEY `ix` (`content`)'),
+    'two columns, one prefix'     => indexLineCase($mysqli, 'KEY `ix` (`d`,`name`(50))'),
+    'DESC'                        => indexLineCase($mysqli, 'KEY `ix` (`d` DESC,`name`(50))'),
+    'USING BTREE'                 => indexLineCase($mysqli, 'KEY `ix` (`d`) USING BTREE'),
+    'USING HASH'                  => indexLineCase($mysqli, 'KEY `ix` (`d`) USING HASH'),
+    'KEY_BLOCK_SIZE'              => indexLineCase($mysqli, 'KEY `ix` (`d`) KEY_BLOCK_SIZE=8'),
+    'COMMENT'                     => indexLineCase($mysqli, "KEY `ix` (`d`) COMMENT 'it''s\\nhere'"),
+    'INVISIBLE'                   => indexLineCase($mysqli, 'KEY `ix` (`d`) INVISIBLE'),
+    'INVISIBLE in a comment'      => indexLineCase($mysqli, 'KEY `ix` (`d`) /*!80000 INVISIBLE */'),
+    'IGNORED'                     => indexLineCase($mysqli, 'KEY `ix` (`d`) IGNORED'),
+    'expression'                  => indexLineCase($mysqli, "KEY `ix` ((concat(`name`,'x')))"),
+    'FULLTEXT'                    => indexLineCase($mysqli, 'FULLTEXT KEY `ix` (`content`)'),
+    'FULLTEXT parser'             => indexLineCase($mysqli, 'FULLTEXT KEY `ix` (`content`) WITH PARSER `ngram`'),
+    'FULLTEXT parser, in comment' => indexLineCase($mysqli, 'FULLTEXT KEY `ix` (`content`) /*!50100 WITH PARSER `ngram` */'),
+    'SPATIAL'                     => indexLineCase($mysqli, 'SPATIAL KEY `ix` (`geo`)', ', geo POINT NOT NULL'),
+    'VECTOR'                      => indexLineCase($mysqli, 'VECTOR KEY `ix` (`v`) `M`=8 `DISTANCE`=cosine', ', v VECTOR(4) NOT NULL'),
+];
+$report['questions']['8. How an index line prints'] = $q8;
+printQuestion('8. How an index line prints', $q8);

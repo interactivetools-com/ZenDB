@@ -37,7 +37,9 @@ server returns) and merges the results into
 **Index rules matrix** (`index-rules-matrix.yml`) - fact-checks the prefix rules
 CMS Builder uses when it auto-creates an index (TEXT/BLOB get `(768)`, VARCHAR
 gets `min(n, 768)`, everything else none) by running CREATE INDEX on every
-text, blob, and varchar shape on every database image. Results go in
+text, blob, and varchar shape on every database image. Also checks how each server
+prints every kind of index in SHOW CREATE TABLE, and whether that line can be added
+back. Results go in
 [docs/internal/index-rules-matrix.md](../../docs/internal/index-rules-matrix.md).
 
 - `index-rules-probe.php` - probe one server, print markdown (and optional JSON)
