@@ -637,9 +637,7 @@ DB::$mysqli->affected_rows;
 ```
 
 Returns `mysqli_result|true`, not ZenDB collections; failures throw
-`mysqli_sql_exception`. Results skip auto-decryption (see Encryption). With
-`encryptionKey` set, DDL sent here leaves ZenDB's cached column types stale,
-so reconnect after it.
+`mysqli_sql_exception`. Results skip auto-decryption (see Encryption).
 
 Connections are always utf8mb4. Never change it; `set_charset()` throws on any
 other charset. Raw SQL (`SET NAMES`, `SET CHARACTER SET`) is not blocked but

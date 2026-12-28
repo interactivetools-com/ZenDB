@@ -193,6 +193,10 @@ class MysqliWrapperReplay
     {
         $this->lastQuery = $query;
         DB::$queryCount++;
+        if (MysqliWrapper::mayBeDdl($query)) {   // same as MysqliWrapper::clearEncryptionCacheOnDdl()
+            $this->encryptedColumnsCache = [];
+            $this->writeColumnsCache     = [];
+        }
         $startTime       = $this->queryLogger ? microtime(true) : 0.0;
         $outcome         = $this->nextOutcome($query);
 
@@ -228,9 +232,11 @@ class MysqliWrapperReplay
 
     public function multi_query(string $query): bool
     {
-        $this->lastQuery = $query;
+        $this->lastQuery             = $query;
+        $this->encryptedColumnsCache = [];   // always cleared, same as MysqliWrapper::multi_query()
+        $this->writeColumnsCache     = [];
         DB::$queryCount++;
-        $sequence        = $this->nextMulti($query);
+        $sequence = $this->nextMulti($query);
 
         // A recorded first-statement failure throws here, like native multi_query()
         if (isset($sequence[0]['throw'])) {

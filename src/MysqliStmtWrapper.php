@@ -53,6 +53,7 @@ class MysqliStmtWrapper extends mysqli_stmt
     public function execute(?array $params = null): bool
     {
         DB::$queryCount++;
+        $this->mysqliWrapper->clearEncryptionCacheOnDdl($this->query);   // here, not in prepare(): the statement can run later, and more than once
 
         // logging must never break the query: bad UTF-8 logs as U+FFFD instead of throwing
         $paramsJson = '[]';

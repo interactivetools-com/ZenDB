@@ -395,7 +395,6 @@ class Connection
 
         // Validate
         $this->assertSafeTemplate($sqlTemplate);
-        $this->clearEncryptedColumnsCacheOnDdl($sqlTemplate);
 
         // Bind params and build SQL
         $this->paramValues = $this->parseParams($params);
@@ -442,11 +441,10 @@ class Connection
         // directly (an empty collection when no row matches), skipping the result-set
         // first() and asHtml()/asRaw() steps
         $this->mysqli->lastQuery = $sqlTemplate;
-        $this->clearEncryptedColumnsCacheOnDdl($sqlTemplate);
-        $this->paramValues = $this->parseParams($params);
-        $sql               = $this->replacePlaceholders($sqlTemplate);
-        $result            = $this->mysqli->query($sql);
-        $rows              = $this->fetchMappedRows($result, sqlTemplate: $sqlTemplate);
+        $this->paramValues       = $this->parseParams($params);
+        $sql                     = $this->replacePlaceholders($sqlTemplate);
+        $result                  = $this->mysqli->query($sql);
+        $rows                    = $this->fetchMappedRows($result, sqlTemplate: $sqlTemplate);
 
         return $this->toSmartArrayRow($rows, $sql);
     }

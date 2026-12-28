@@ -2,9 +2,13 @@
 
 > **Upgrading?** See [UPGRADING.md](UPGRADING.md) for the checks that matter, per version - tagged releases roll up every change since the previous tag. Versions bundled with CMS Builder are marked on their sections.
 
-## [1.4.0] - 2026-12-26
+## [1.4.1] - 2026-12-27
 
 > **Bundled with CMS Builder v4.2.0**
+
+### Fixed
+
+- **Encryption: cached column types are now cleared after a raw `ALTER TABLE`** - before, queries immediately after one on the same connection could save plain text instead of encrypted values, or vice versa
 
 ### Internal
 

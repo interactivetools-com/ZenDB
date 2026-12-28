@@ -15,7 +15,7 @@ use mysqli_sql_exception;
 use mysqli_stmt;
 
 // import built-ins so calls resolve at compile time instead of per-call lookups; NamespacedCallsTest keeps this list exact
-use function get_object_vars, microtime, register_shutdown_function, str_contains, str_repeat, substr;
+use function get_object_vars, microtime, preg_match, register_shutdown_function, str_contains, str_repeat, substr;
 use const MYSQLI_STORE_RESULT, PHP_VERSION_ID;
 
 /**
@@ -61,9 +61,7 @@ class MysqliWrapper extends mysqli
     /**
      * @var array<string, string[]> Encrypted (MEDIUMBLOB) column names per full table name,
      * for the read path (select/selectOne). Stored here, not on Connection, so clones share
-     * it. Cleared when query()/queryOne() on any clone runs DDL or USE, so schema or
-     * database changes can't leave a stale list that would skip decryption. A reconnect
-     * starts a new wrapper.
+     * it. The query methods clear it before DDL or USE, see clearEncryptionCacheOnDdl().
      *
      * @internal API may change between releases
      */
@@ -72,7 +70,7 @@ class MysqliWrapper extends mysqli
     /**
      * @var array<string, array<string, bool>> For the write path (insert/update): every column
      * written so far, lowercase name => is MEDIUMBLOB, per full table name. Shared and cleared
-     * with encryptedColumnsCache, so schema changes can't leave a stale entry that writes plaintext.
+     * with encryptedColumnsCache.
      *
      * @internal API may change between releases
      */
@@ -177,6 +175,7 @@ class MysqliWrapper extends mysqli
         $this->lastQuery = $query;
         DB::$queryCount++;
         $this->ensureEncryptionKey($query);
+        $this->clearEncryptionCacheOnDdl($query);
         $startTime = $this->queryLogger ? microtime(true) : 0.0;   // only needed for logger
 
         try {
@@ -233,6 +232,7 @@ class MysqliWrapper extends mysqli
         $this->lastQuery = $query;
         DB::$queryCount++;
         $this->ensureEncryptionKey($query);
+        $this->clearEncryptionCacheOnDdl($query);
         $startTime = $this->queryLogger ? microtime(true) : 0.0;   // only needed for logger
 
         try {
@@ -268,6 +268,8 @@ class MysqliWrapper extends mysqli
         $this->lastQuery = $query;
         DB::$queryCount++;
         $this->ensureEncryptionKey($query);
+        $this->encryptedColumnsCache = [];   // always cleared: DDL can be in any of the statements
+        $this->writeColumnsCache     = [];
         $startTime = $this->queryLogger ? microtime(true) : 0.0;   // only needed for logger
 
         try {
@@ -333,6 +335,7 @@ class MysqliWrapper extends mysqli
             $this->lastQuery = $query;
             DB::$queryCount++;
             $this->ensureEncryptionKey($query);
+            $this->clearEncryptionCacheOnDdl($query);
             $startTime = $this->queryLogger ? microtime(true) : 0.0;   // only needed for logger
 
             try {
@@ -469,6 +472,44 @@ class MysqliWrapper extends mysqli
         $stmt->close();
         $this->encryptionKeySet = true;
         $this->logQuery("SET @ek = UNHEX(SHA2(?, 512)) /* params: [\"********\"] */", $startTime);
+    }
+
+    /**
+     * Clear both encrypted-column caches before a query that might be DDL, so the next read or
+     * write of each table looks up its column types again. USE counts too: the caches are keyed
+     * by table name alone, and the same name can be a different table in another database.
+     *
+     * @internal API may change between releases
+     */
+    public function clearEncryptionCacheOnDdl(string $query): void
+    {
+        if (($this->encryptedColumnsCache || $this->writeColumnsCache) && self::mayBeDdl($query)) { // both are empty unless `encryptionKey` is set
+            $this->encryptedColumnsCache = [];
+            $this->writeColumnsCache     = [];
+        }
+    }
+
+    /**
+     * Whether a query might be DDL or USE. True for every query, except one whose first word is
+     * a known read, write or transaction word:
+     *
+     *     SELECT * FROM users                          // false
+     *     INSERT INTO log SET msg = 'ALTER TABLE x'    // false, only the first word counts
+     *     ALTER TABLE users ADD token MEDIUMBLOB       // true
+     *     SET STATEMENT ... FOR ALTER TABLE users ...  // true, MariaDB
+     *     CALL upgrade_tables()                        // true, a procedure can run DDL
+     *     SET @x = 1                                   // true, but isn't DDL
+     *
+     * A query that starts with a comment returns true: MySQL runs what's inside a /*! comment.
+     *
+     * It lists the safe words, not the DDL ones, because a missed DDL statement saves plain text
+     * and a harmless query that returns true costs one lookup per table.
+     *
+     * @internal API may change between releases
+     */
+    public static function mayBeDdl(string $query): bool
+    {
+        return !preg_match('/^[\s(]*(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|WITH|SHOW|START|COMMIT|ROLLBACK)\b/i', $query); // one of these as the first word, after any spaces or opening parentheses
     }
 
     //endregion

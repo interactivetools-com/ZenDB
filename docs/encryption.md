@@ -252,16 +252,10 @@ as described in [Turning Encryption On](#turning-encryption-on).
 
 ## Schema Changes Mid-Request
 
-ZenDB reads a table's column types the first time it needs them and caches the
-answer for the life of the connection. Schema changes made through the library
-are handled automatically: when `DB::query()` runs DDL (ALTER, CREATE, DROP,
-RENAME, TRUNCATE) or switches databases with `USE`, ZenDB drops the cached
-lists and re-reads each table on its next query.
-
-Schema changes ZenDB can't see keep the stale cache: DDL or `select_db()` sent
-through raw `DB::$mysqli`, or another process altering tables while yours is
-running. A column can then stop being encrypted on write or stop being
-decrypted on read, with no warning either way. Reconnect after one:
+ZenDB caches each table's column types for the life of the connection. It can't
+see a schema change made by another connection or process, or with PHP's
+`mysqli_query()` function, or a database switch with `DB::$mysqli->select_db()`.
+Reconnect after one, or values can be saved as plain text:
 
 ```php
 DB::disconnect();

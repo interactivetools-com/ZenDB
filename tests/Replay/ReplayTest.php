@@ -131,6 +131,27 @@ class ReplayTest extends BaseTestCase
         (new MysqliWrapperReplay([]))->query('SELECT missing');
     }
 
+    public function testDdlClearsCachedColumnTypes(): void
+    {
+        $ok      = [['type' => 'ok', 'insert_id' => 0, 'affected_rows' => 0]];
+        $wrapper = new MysqliWrapperReplay([
+            'queries' => ['UPDATE t SET a = 1' => $ok, 'ALTER TABLE t MODIFY a MEDIUMBLOB' => $ok],
+            'multi'   => ['SELECT 1; SELECT 2' => [[true, false]]],
+        ]);
+
+        foreach (['query' => 'ALTER TABLE t MODIFY a MEDIUMBLOB', 'multi_query' => 'SELECT 1; SELECT 2'] as $method => $sql) {
+            $wrapper->encryptedColumnsCache = ['t' => []];
+            $wrapper->writeColumnsCache     = ['t' => ['a' => false]];
+
+            $wrapper->query('UPDATE t SET a = 1');
+            $this->assertSame(['t' => []], $wrapper->encryptedColumnsCache, 'A write must keep the caches');
+
+            $wrapper->$method($sql);
+            $this->assertSame([], $wrapper->encryptedColumnsCache, "$method() must clear the read cache");
+            $this->assertSame([], $wrapper->writeColumnsCache, "$method() must clear the write cache");
+        }
+    }
+
     /**
      * A Connection to database "replay_db" that replays $queries (query text => recorded outcomes).
      */
